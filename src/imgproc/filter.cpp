@@ -14,13 +14,13 @@ namespace {
 
 // BORDER_REFLECT_101: gfedcb|abcdefgh|gfedcba
 int reflect101(int i, int n) {
-    while (i < 0 || i >= n) {
-        if (i < 0)
-            i = -i;
-        else
-            i = 2 * n - i - 2;
-    }
-    return i;
+    if (n == 1) return 0;
+    if (i >= 0 && i < n) return i;
+
+    const int64_t period = 2LL * (n - 1);
+    int64_t x = i % period;
+    if (x < 0) x += period;
+    return static_cast<int>(x < n ? x : period - x);
 }
 
 // 2^8 定点高斯核，长度 n，和恒等于 256。
@@ -159,6 +159,7 @@ Mat convolve2D(const Mat &src, const Mat &kernel, Point anchor) {
 
 Mat blur(const Mat &src, Size ksize) {
     MYCV_ASSERT(!src.empty());
+    MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
     if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
         throw std::runtime_error("blur: ksize 必须是正的奇数");
 
@@ -221,15 +222,16 @@ Mat blur(const Mat &src, Size ksize) {
 
 Mat gaussianBlur(const Mat &src, Size ksize, double sigmaX, double sigmaY) {
     MYCV_ASSERT(!src.empty());
+    MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
     if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
         throw std::runtime_error("gaussianBlur: ksize 必须是正的奇数");
 
     const int H = src.rows, W = src.cols, cn = channels(src.type);
-    // 单行/单列图：OpenCV 把那维的核缩成 1，否则 reflect101 在 n=1 上原地打转
+    // 单行/单列图：OpenCV 把那维的核缩成 1，旧版 reflect101 在 n=1 上会原地打转
     const int kw = (W == 1) ? 1 : ksize.width;
     const int kh = (H == 1) ? 1 : ksize.height;
     if (kw > 2 * W - 1 || kh > 2 * H - 1)
-        throw std::runtime_error("gaussianBlur: ksize 比图大太多（reflect101 不收敛）");
+        throw std::runtime_error("gaussianBlur: ksize 比图大太多");
 
     // sigmaY<=0 取 sigmaX，和 OpenCV 的 sigma2=sigma1 一致
     const std::vector<int32_t> kx = gaussianKernelFixed(kw, sigmaX);
@@ -282,6 +284,7 @@ Mat gaussianBlur(const Mat &src, Size ksize, double sigmaX, double sigmaY) {
 
 Mat medianBlur(const Mat &src, int ksize) {
     MYCV_ASSERT(!src.empty());
+    MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
     if (ksize < 1 || ksize % 2 == 0)
         throw std::runtime_error("medianBlur: ksize 必须是不小于 1 的奇数");
     if (ksize == 1) return src.clone();

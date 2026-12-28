@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <istream>
+#include <memory>
 #include <mycv/core/check.hpp>
 #include <mycv/core/types.hpp>
 #include <mycv/io/image.hpp>
@@ -137,18 +138,13 @@ void jpegErrorExit(j_common_ptr cinfo) {
     std::longjmp(err->jump, 1);
 }
 
-Mat readJpeg(const std::string &path) {
-    std::FILE *fp = std::fopen(path.c_str(), "rb");
-    if (!fp) throw std::runtime_error("imread: 打不开 " + path);
-
-    jpeg_decompress_struct cinfo{};
-    JpegErrorMgr jerr{};
+// 让有析构函数的对象和 libjpeg 状态留在调用方，避免 longjmp 跨过析构。
+void decodeJpeg(const std::string &path, std::FILE *fp, jpeg_decompress_struct &cinfo,
+                JpegErrorMgr &jerr, std::vector<uint8_t> &row, Mat &m) {
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpegErrorExit;
 
     if (setjmp(jerr.jump)) {
-        jpeg_destroy_decompress(&cinfo);
-        std::fclose(fp);
         throw std::runtime_error("imread: JPEG 解码失败 " + path);
     }
 
@@ -165,10 +161,9 @@ Mat readJpeg(const std::string &path) {
     const int h = static_cast<int>(cinfo.output_height);
     const int cn = gray ? 1 : 3;
 
-    Mat m;
     m.create(h, w, gray ? U8C1 : U8C3);
 
-    std::vector<uint8_t> row(static_cast<std::size_t>(w) * cn);
+    row.resize(static_cast<std::size_t>(w) * cn);
     while (cinfo.output_scanline < cinfo.output_height) {
         const JDIMENSION y = cinfo.output_scanline;
         JSAMPROW rp = row.data();
@@ -186,26 +181,30 @@ Mat readJpeg(const std::string &path) {
     }
 
     jpeg_finish_decompress(&cinfo);
-    jpeg_destroy_decompress(&cinfo);
-    std::fclose(fp);
+}
+
+Mat readJpeg(const std::string &path) {
+    std::FILE *fp = std::fopen(path.c_str(), "rb");
+    if (!fp) throw std::runtime_error("imread: 打不开 " + path);
+
+    std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(fp, std::fclose);
+    JpegErrorMgr jerr{};
+    jpeg_decompress_struct cinfo{};
+    std::unique_ptr<jpeg_decompress_struct, decltype(&jpeg_destroy_decompress)> guard(
+        &cinfo, jpeg_destroy_decompress);
+    std::vector<uint8_t> row;
+    Mat m;
+    decodeJpeg(path, fp, cinfo, jerr, row, m);
     return m;
 }
 
-void writeJpeg(const std::string &path, const Mat &m, int quality) {
-    if (quality < 1) quality = 1;
-    if (quality > 100) quality = 100;
-
-    std::FILE *fp = std::fopen(path.c_str(), "wb");
-    if (!fp) throw std::runtime_error("imwrite: 打不开 " + path);
-
-    jpeg_compress_struct cinfo{};
-    JpegErrorMgr jerr{};
+// 让有析构函数的对象和 libjpeg 状态留在调用方，避免 longjmp 跨过析构。
+void encodeJpeg(const std::string &path, std::FILE *fp, jpeg_compress_struct &cinfo,
+                JpegErrorMgr &jerr, std::vector<uint8_t> &row, const Mat &m, int quality) {
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpegErrorExit;
 
     if (setjmp(jerr.jump)) {
-        jpeg_destroy_compress(&cinfo);
-        std::fclose(fp);
         throw std::runtime_error("imwrite: JPEG 编码失败 " + path);
     }
 
@@ -223,7 +222,7 @@ void writeJpeg(const std::string &path, const Mat &m, int quality) {
     jpeg_start_compress(&cinfo, TRUE);
 
     const std::size_t rowBytes = static_cast<std::size_t>(m.cols) * cn;
-    std::vector<uint8_t> row(rowBytes);
+    row.resize(rowBytes);
     while (cinfo.next_scanline < cinfo.image_height) {
         const uint8_t *s = m.ptr(static_cast<int>(cinfo.next_scanline));
         if (cn == 1) {
@@ -240,8 +239,22 @@ void writeJpeg(const std::string &path, const Mat &m, int quality) {
     }
 
     jpeg_finish_compress(&cinfo);
-    jpeg_destroy_compress(&cinfo);
-    std::fclose(fp);
+}
+
+void writeJpeg(const std::string &path, const Mat &m, int quality) {
+    if (quality < 1) quality = 1;
+    if (quality > 100) quality = 100;
+
+    std::FILE *fp = std::fopen(path.c_str(), "wb");
+    if (!fp) throw std::runtime_error("imwrite: 打不开 " + path);
+
+    std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(fp, std::fclose);
+    JpegErrorMgr jerr{};
+    jpeg_compress_struct cinfo{};
+    std::unique_ptr<jpeg_compress_struct, decltype(&jpeg_destroy_compress)> guard(
+        &cinfo, jpeg_destroy_compress);
+    std::vector<uint8_t> row;
+    encodeJpeg(path, fp, cinfo, jerr, row, m, quality);
 }
 
 #endif // MYCV_HAVE_JPEG

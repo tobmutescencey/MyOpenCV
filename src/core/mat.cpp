@@ -4,7 +4,24 @@
 #include <mycv/core/mat.hpp>
 #include <mycv/core/memory.hpp>
 #include <mycv/core/types.hpp>
+#include <utility>
+
 namespace mycv {
+Mat::Mat(Mat &&other) noexcept { *this = std::move(other); }
+
+Mat &Mat::operator=(Mat &&other) noexcept {
+    if (this != &other) {
+        rows = other.rows;
+        cols = other.cols;
+        type = other.type;
+        step = other.step;
+        data = other.data;
+        owner = std::move(other.owner);
+        other.release();
+    }
+    return *this;
+}
+
 void Mat::create(int r, int c, int t) {
     MYCV_ASSERT(r > 0 && c > 0);
     MYCV_ASSERT(elemSize(t) > 0);

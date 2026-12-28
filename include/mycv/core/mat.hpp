@@ -6,6 +6,12 @@
 #include <memory>
 namespace mycv {
 struct Mat {
+    Mat() = default;
+    Mat(const Mat &) = default;
+    Mat &operator=(const Mat &) = default;
+    Mat(Mat &&other) noexcept;
+    Mat &operator=(Mat &&other) noexcept;
+
     int rows = 0;
     int cols = 0;
     int type = 0; // U8C1 / U8C3 / F32C1
