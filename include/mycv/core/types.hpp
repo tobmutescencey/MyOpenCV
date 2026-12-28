@@ -21,6 +21,7 @@ constexpr int channels(int t) { return (t >> 3) + 1; }
 constexpr int U8C1 = makeType(DEPTH_8U, 1);
 constexpr int U8C3 = makeType(DEPTH_8U, 3);
 constexpr int S16C1 = makeType(DEPTH_16S, 1); // spatialGradient 的输出类型
+constexpr int F64C1 = makeType(DEPTH_64F, 1);
 constexpr int F32C1 = makeType(DEPTH_32F, 1);
 
 // 元素大小
@@ -58,6 +59,11 @@ struct Range {
     int start = 0, end = 0;
 };
 struct Scalar {
+    constexpr Scalar(double a = 0, double b = 0, double c = 0, double d = 0) : v{a, b, c, d} {}
+    constexpr Scalar(const double (&a)[4]) : Scalar(a[0], a[1], a[2], a[3]) {}
+    static constexpr Scalar all(double x) { return {x, x, x, x}; }
+    double &operator[](int i) { return v[i]; }
+    const double &operator[](int i) const { return v[i]; }
     double v[4] = {0.0, 0.0, 0.0, 0.0};
 };
 

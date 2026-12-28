@@ -13,9 +13,20 @@ endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)   # clangd 用
 
 add_library(mycv STATIC
+  # Core
   src/core/mat.cpp
+  src/core/matrix_ops.cpp
+  src/core/copy.cpp
   src/core/convert.cpp
   src/core/memory.cpp
+  src/core/arithm.cpp
+  src/core/channels.cpp
+  src/core/stat.cpp
+  src/core/mathfuncs.cpp
+  src/core/gemm.cpp
+  src/core/linalg.cpp
+
+  # Imgproc
   src/imgproc/color.cpp
   src/imgproc/geom.cpp
   src/imgproc/thresh.cpp
@@ -24,6 +35,8 @@ add_library(mycv STATIC
   src/imgproc/edge.cpp
   src/imgproc/contours.cpp
   src/imgproc/draw.cpp
+
+  # IO
   src/io/image.cpp
   src/io/video.cpp
 )

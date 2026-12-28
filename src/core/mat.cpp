@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <climits>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -77,6 +79,44 @@ Mat Mat::roi(const Rect &r) const {
     out.step = step;
     out.owner = owner;
     out.data = data + static_cast<size_t>(r.y) * step + static_cast<size_t>(r.x) * elemSize(type);
+    return out;
+}
+
+Mat Mat::rowRange(int begin, int end) const {
+    MYCV_ASSERT(begin >= 0 && begin < end && end <= rows);
+    return roi({0, begin, cols, end - begin});
+}
+
+Mat Mat::colRange(int begin, int end) const {
+    MYCV_ASSERT(begin >= 0 && begin < end && end <= cols);
+    return roi({begin, 0, end - begin, rows});
+}
+
+Mat Mat::diag(int offset) const {
+    MYCV_ASSERT(!empty() && offset > -rows && offset < cols);
+    const int x = std::max(0, offset), y = std::max(0, -offset);
+    Mat out = roi({x, y, 1, std::min(rows - y, cols - x)});
+    if (out.rows > 1) out.step += elemSize(type);
+    return out;
+}
+
+Mat Mat::reshape(int cn, int newRows) const {
+    MYCV_ASSERT(!empty());
+    if (!cn) cn = channels(type);
+    if (!newRows) newRows = rows;
+    MYCV_ASSERT(cn > 0 && cn <= (INT_MAX >> 3) + 1 && newRows > 0);
+    const size_t total = size_t(rows) * cols * channels(type);
+    MYCV_ASSERT(total % newRows == 0);
+    const size_t width = total / newRows;
+    MYCV_ASSERT(width % cn == 0 && width / cn <= INT_MAX);
+    Mat out = *this;
+    if (newRows != rows) {
+        MYCV_ASSERT(isContinuous());
+        out.step = width * elemSize1(type);
+    }
+    out.rows = newRows;
+    out.cols = int(width / cn);
+    out.type = makeType(depthOf(type), cn);
     return out;
 }
 

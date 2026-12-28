@@ -19,6 +19,8 @@ MyOpenCV/
 │   │   ├── check.hpp            参数检查
 │   │   ├── memory.hpp           对齐内存分配
 │   │   ├── saturate.hpp         饱和转换
+│   │   ├── matx.hpp             固定尺寸矩阵与向量
+│   │   ├── matrix_ops.hpp       转置、拼接与平铺
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── imgproc/
 │   │   ├── color.hpp            BGR 转灰度
@@ -35,6 +37,9 @@ MyOpenCV/
 ├── src/
 │   ├── core/
 │   │   ├── mat.cpp              Mat 生命周期与视图管理
+│   │   ├── copy.cpp             初始化、填充与掩膜复制
+│   │   ├── matrix_ops.cpp       转置、拼接与平铺
+│   │   ├── depth.hpp            深度分发
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
 │   ├── imgproc/
@@ -53,10 +58,12 @@ MyOpenCV/
 ├── tests/
 │   ├── CMakeLists.txt           单元测试、可选对拍与基准配置
 │   ├── test_utils.hpp           公共断言、异常检查与随机图像
+│   ├── test_matrix.cpp          矩阵视图、掩膜与重叠内存
 │   ├── test_mat.cpp             Mat 行为、移动语义与内存复用
 │   ├── test_regressions.cpp     边界尺寸、类型与 JPEG 回归测试
 │   ├── test_pipeline.cpp        输出复用、重叠 ROI、转换与滤波测试
 │   ├── compare/
+│   │   ├── matrix.cpp           矩阵操作对拍
 │   │   ├── compare_utils.hpp    图像视图与最大绝对误差
 │   │   ├── image.cpp            图像读写、灰度转换与阈值处理
 │   │   ├── geometry.cpp         缩放
@@ -76,7 +83,7 @@ MyOpenCV/
     └── test_color.jpg
 ```
 
-## 实现进度（截至 2026.12.28）
+## 实现进度（截至 2026.12.29）
 
 | 模块 | 已实现接口 | 当前支持范围 |
 | --- | --- | --- |
@@ -111,6 +118,33 @@ MyOpenCV/
                samples / tests
 ```
 
+
+## 矩阵基础操作
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void example() {
+    using namespace mycv;
+    Mat a = Mat::eye(3, 4, F32C1);
+    a.diag(1).setTo(2);                 // 写回主对角线上方第一条对角线
+    Mat flat = a.reshape(1, 1);         // 1 × 12，共享数据
+    Mat b = hconcat(a, a.col(0));       // 3 × 5
+    Mat c = vconcat(b, b.row(0));       // 4 × 5
+    Mat d = repeat(c.t(), 2, 3);        // 10 × 12
+
+    Mat image(3, 4, U8C3, Scalar(20, 40, 60));
+    image.at<Vec3b>(0, 0) = Vec3b(0, 128, 255);
+    Mat mask = Mat::eye(3, 4, U8C1);
+    Mat selected;
+    image.copyTo(selected, mask);
+}
+```
+
+- 三参数构造函数只分配存储。可用第四个参数或 `zeros`、`ones`、`eye` 初始化。多通道的 `ones` 和 `eye` 只在第一通道写 1。所有通道填相同值用 `Scalar::all(x)`。超过四通道时填充仅支持相同值。
+- `row`、`col`、`rowRange`、`colRange`、`diag` 和 `reshape` 返回共享视图。区间左闭右开。改变行数需要连续存储，非连续 ROI 可先调用 `clone()`。转置 `t()` 生成独立矩阵。
+- `setTo` 和 `copyTo` 接受同尺寸 8U 掩膜，非零表示选中。单通道掩膜选择整个像素，同通道数掩膜逐通道选择。`copyTo` 新分配时将未选中位置清零，复用输出时保留原值。
+- `Matx<T, M, N>` 按行存储，用 `m(i, j)` 访问。`Vec<T, N>` 是单列矩阵，用 `v[i]` 访问。提供 `Vec3b`、`Vec3f`、`Vec3d`、`Matx33d` 和 `Matx44d`。
 
 ## 输出复用与滤波深度
 
@@ -441,7 +475,7 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 
 [流水线测试](tests/test_pipeline.cpp) 另行检查 `convertTo`、`saturate_cast`、`copyMakeBorder`、输出复用与重叠 ROI。这些检查不依赖 OpenCV。
 
-## 约束（截至2026.12.28）
+## 约束（截至2026.12.29）
 
 - `Mat::convertTo` 支持 8U、8S、16U、16S、32S、32F、64F，转换时保留通道数。各图像算子支持的输入深度见上表。
 - 图像读写支持 PGM、PPM 和可选的 JPEG，暂不支持 PNG。

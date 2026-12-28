@@ -1,5 +1,11 @@
 #pragma once
 #include <mycv/core/mat.hpp>
+#include <mycv/core/matrix_ops.hpp>
+#include <mycv/core/arithm.hpp>
+#include <mycv/core/channels.hpp>
+#include <mycv/core/stat.hpp>
+#include <mycv/core/mathfuncs.hpp>
+#include <mycv/core/linalg.hpp>
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/contours.hpp>
 #include <mycv/imgproc/draw.hpp>

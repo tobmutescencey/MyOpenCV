@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mycv/core/matx.hpp"
 #include "mycv/core/saturate.hpp"
 #include "mycv/core/types.hpp"
 #include <cstddef>
@@ -8,6 +9,27 @@
 namespace mycv {
 struct Mat {
     Mat() = default;
+    Mat(int r, int c, int t) { create(r, c, t); }
+    Mat(int r, int c, int t, Scalar value) : Mat(r, c, t) { setTo(value); }
+    static Mat zeros(int r, int c, int t) { return Mat(r, c, t, Scalar()); }
+    static Mat ones(int r, int c, int t) { return Mat(r, c, t, Scalar(1)); }
+    static Mat eye(int r, int c, int t);
+
+    Mat &setTo(Scalar value, const Mat &mask);
+    Mat &setTo(Scalar value) { return setTo(value, Mat()); }
+    void copyTo(Mat &dst, const Mat &mask) const;
+    void copyTo(Mat &dst) const { copyTo(dst, Mat()); }
+
+    // 半开区间，视图共享原矩阵的存储。
+    Mat rowRange(int begin, int end) const;
+    Mat colRange(int begin, int end) const;
+    Mat rowRange(Range r) const { return rowRange(r.start, r.end); }
+    Mat colRange(Range r) const { return colRange(r.start, r.end); }
+    Mat row(int i) const { return roi({0, i, cols, 1}); }
+    Mat col(int i) const { return roi({i, 0, 1, rows}); }
+    Mat diag(int offset = 0) const;
+    Mat reshape(int cn, int newRows = 0) const;
+    Mat t() const;
     Mat(const Mat &) = default;
     Mat &operator=(const Mat &) = default;
     Mat(Mat &&other) noexcept;
@@ -23,7 +45,7 @@ struct Mat {
 
     bool empty() const { return data == nullptr || rows <= 0 || cols <= 0; }
     bool isContinuous() const {
-        return step == static_cast<size_t>(cols) * elemSize(type);
+        return rows == 1 || step == static_cast<size_t>(cols) * elemSize(type);
     } // 判断是否连续：连续内存能够当作一维数组使用，卷积时可以直接跑指针，不用操心行尾
 
     // 模板访问器
