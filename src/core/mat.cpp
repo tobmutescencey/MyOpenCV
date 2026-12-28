@@ -26,11 +26,12 @@ void Mat::create(int r, int c, int t) {
     MYCV_ASSERT(r > 0 && c > 0);
     MYCV_ASSERT(elemSize(t) > 0);
 
+    if (data && rows == r && cols == c && type == t) return;
+
     const size_t es = elemSize(t);
     const size_t bytes = static_cast<size_t>(r) * static_cast<size_t>(c) * es;
 
-    auto buf = makeBuffer(bytes);
-    owner = buf;
+    owner = makeBuffer(bytes);
     data = owner.get();
     rows = r;
     cols = c;

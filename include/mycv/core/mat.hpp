@@ -37,6 +37,7 @@ struct Mat {
 
     template <class T> const T &at(int r, int c) const { return ptr<T>(r)[c]; }
 
+    // 尺寸和类型一致时复用原视图，保留内容、共享关系和 ROI 步长。否则重新分配。
     void create(int rows, int cols, int type); // 分配 rows×cols，step = cols*elemSize
     Mat clone() const; // 深拷贝，新 buffer，连续
     Mat roi(const Rect &r) const; // 共享 owner，data 偏移，同 step

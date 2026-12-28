@@ -38,6 +38,31 @@ static mycv::Mat makeTestMat(int rows, int cols) {
     return m;
 }
 
+static void test_create_reuse() {
+    mycv::Mat m = makeTestMat(4, 6);
+    m.at<uint8_t>(1, 2) = 123;
+    auto *original = m.data;
+    m.create(4, 6, mycv::U8C1);
+    CHECK(m.data == original);
+    CHECK(m.at<uint8_t>(1, 2) == 123);
+
+    mycv::Mat alias = m;
+    alias.create(4, 6, mycv::U8C1);
+    CHECK(alias.data == m.data && alias.owner == m.owner);
+
+    auto sub = m.roi({2, 1, 3, 2});
+    sub.create(2, 3, mycv::U8C1);
+    CHECK(sub.data == m.ptr(1) + 2 && sub.step == m.step);
+    sub.at<uint8_t>(1, 0) = 99;
+    CHECK(m.at<uint8_t>(2, 2) == 99);
+
+    sub.create(2, 3, mycv::F32C1);
+    CHECK(sub.owner != m.owner && sub.step == 3 * sizeof(float));
+    alias.create(6, 4, mycv::U8C1);
+    CHECK(alias.owner != m.owner && alias.step == 4);
+    CHECK(m.at<uint8_t>(1, 2) == 123);
+}
+
 static void test_create() {
     mycv::Mat m;
     m.create(3, 4, mycv::U8C1);
@@ -254,6 +279,7 @@ static void test_lifetime() {
 
 int main() {
     test_create();
+    test_create_reuse();
     test_access();
     test_clone();
     test_roi();
