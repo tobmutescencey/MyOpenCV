@@ -142,13 +142,11 @@ double contourArea(const std::vector<Point> &contour) {
     return std::abs(static_cast<double>(twice)) * 0.5;
 }
 
-
 std::vector<Point> convexHull(std::vector<Point> pts) {
     if (pts.size() < 3) return pts;
 
-    std::sort(pts.begin(), pts.end(), [](const Point &a, const Point &b) {
-        return a.x != b.x ? a.x < b.x : a.y < b.y;
-    });
+    std::sort(pts.begin(), pts.end(),
+              [](const Point &a, const Point &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
 
     // 叉积 > 0 左转，< 0 右转，= 0 共线
     auto cross = [](const Point &o, const Point &a, const Point &b) {
@@ -161,7 +159,8 @@ std::vector<Point> convexHull(std::vector<Point> pts) {
 
     // 下凸包：左到右，遇到右转就把栈顶弹掉
     for (const auto &p : pts) {
-        while (hull.size() >= 2 && cross(hull[hull.size() - 2], hull.back(), p) <= 0) hull.pop_back();
+        while (hull.size() >= 2 && cross(hull[hull.size() - 2], hull.back(), p) <= 0)
+            hull.pop_back();
         hull.push_back(p);
     }
 
@@ -177,7 +176,6 @@ std::vector<Point> convexHull(std::vector<Point> pts) {
     hull.pop_back(); // 走完一圈回到起点，去掉重复的那个
     return hull;
 }
-
 
 RotatedRect minAreaRect(const std::vector<Point> &contour) {
     RotatedRect out;
@@ -200,26 +198,34 @@ RotatedRect minAreaRect(const std::vector<Point> &contour) {
     double bestMinU = 0, bestMaxU = 0, bestMinV = 0, bestMaxV = 0;
 
     const std::size_t n = hull.size();
+    // 旋转卡壳。首条边扫描确定支撑点，随后每个支撑点只沿凸包前进。
+    size_t left = 0, right = 0, top = 0;
+    auto support = [&](size_t &index, double x, double y, bool initial) {
+        auto dot = [&](size_t k) { return hull[k].x * x + hull[k].y * y; };
+        if (initial) {
+            for (size_t j = 1; j < n; ++j)
+                if (dot(j) > dot(index)) index = j;
+        } else {
+            while (dot((index + 1) % n) > dot(index))
+                index = (index + 1) % n;
+        }
+        return dot(index);
+    };
     for (std::size_t i = 0; i < n; ++i) {
         const Point &a = hull[i];
         const Point &b = hull[(i + 1) % n];
-        const double dx = b.x - a.x;
-        const double dy = b.y - a.y;
+        const double dx = double(b.x) - a.x;
+        const double dy = double(b.y) - a.y;
         const double len = std::sqrt(dx * dx + dy * dy);
         if (len < 1e-12) continue;
 
         const double ux = dx / len, uy = dy / len; // 沿边方向
-        const double vx = -uy, vy = ux;            // 法线方向
+        const double vx = -uy, vy = ux; // 法线方向
 
-        double minU = 1e300, maxU = -1e300, minV = 1e300, maxV = -1e300;
-        for (const Point &p : hull) {
-            const double pu = p.x * ux + p.y * uy;
-            const double pv = p.x * vx + p.y * vy;
-            if (pu < minU) minU = pu;
-            if (pu > maxU) maxU = pu;
-            if (pv < minV) minV = pv;
-            if (pv > maxV) maxV = pv;
-        }
+        const double minU = -support(left, -dx, -dy, i == 0) / len;
+        const double maxU = support(right, dx, dy, i == 0) / len;
+        const double minV = a.x * vx + a.y * vy;
+        const double maxV = support(top, -dy, dx, i == 0) / len;
 
         const double area = (maxU - minU) * (maxV - minV);
         if (bestArea < 0 || area < bestArea) {

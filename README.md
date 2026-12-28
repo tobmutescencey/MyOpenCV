@@ -5,37 +5,40 @@
 
 ## 项目结构
 
-```
+```text
 MyOpenCV/
-├── CMakeLists.txt
-├── .clang-format
+├── CMakeLists.txt               库、可选依赖与测试构建配置
+├── .clang-format                C++ 格式配置
 ├── .gitignore
 ├── README.md
 ├── LICENSE
-├── include/mycv/
-│   ├── mycv.hpp                 门面汇总头                       空
+├── include/mycv/                公共接口
+│   ├── mycv.hpp                 汇总头
 │   ├── core/
-│   │   ├── types.hpp            类型常量/几何类型                 完成
-│   │   ├── check.hpp            MYCV_ASSERT                    完成
-│   │   ├── memory.hpp           对齐分配                        完成
-│   │   └── mat.hpp              矩阵类型                        完成
+│   │   ├── types.hpp            类型编码与几何类型
+│   │   ├── check.hpp            参数检查
+│   │   ├── memory.hpp           对齐内存分配
+│   │   ├── saturate.hpp         饱和转换
+│   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── imgproc/
-│   │   ├── color.hpp            cvtColor                       完成（BGR2GRAY）
-│   │   ├── geom.hpp             resize                         完成（INTER_LINEAR）
-│   │   ├── thresh.hpp           threshold                      完成（5 种 type）
-│   │   ├── filter.hpp           卷积/平滑/求导 8 个函数           完成
-│   │   ├── morph.hpp            erode/dilate                   完成（三种核）
-│   │   ├── draw.hpp             line/rect/circle/ellipse       完成
-│   │   ├── contours.hpp         findContours/凸包/minAreaRect   完成
-│   │   └── edge.hpp             canny                          完成（L1/L2）
+│   │   ├── color.hpp            BGR 转灰度
+│   │   ├── geom.hpp             双线性缩放
+│   │   ├── thresh.hpp           五种阈值处理
+│   │   ├── filter.hpp           边界处理、互相关、分离滤波、平滑与求导
+│   │   ├── morph.hpp            结构元素、腐蚀与膨胀
+│   │   ├── draw.hpp             直线、矩形、圆与椭圆
+│   │   ├── contours.hpp         外轮廓、凸包与最小面积矩形
+│   │   └── edge.hpp             Canny 边缘检测
 │   └── io/
-│       ├── image.hpp            imread/imwrite                 完成（P5/P6 + JPG/JPEG）
-│       └── video.hpp            VideoCapture                   空
+│       ├── image.hpp            PGM/PPM 与可选 JPEG 读写
+│       └── video.hpp            空文件，待实现
 ├── src/
 │   ├── core/
-│   │   ├── mat.cpp
-│   │   └── memory.cpp
+│   │   ├── mat.cpp              Mat 生命周期与视图管理
+│   │   ├── convert.cpp          数据深度与数值转换
+│   │   └── memory.cpp           对齐内存分配实现
 │   ├── imgproc/
+│   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
 │   │   ├── geom.cpp
 │   │   ├── thresh.cpp
@@ -46,44 +49,52 @@ MyOpenCV/
 │   │   └── edge.cpp
 │   └── io/
 │       ├── image.cpp
-│       └── video.cpp                                            空
+│       └── video.cpp            空文件，待实现
 ├── tests/
-│   ├── test_mat.cpp             Mat 自身行为                     64 条 CHECK
-│   └── test_compare_opencv.cpp  和真 OpenCV 对比                 17 组
-│ 
+│   ├── CMakeLists.txt           单元测试、可选对拍与基准配置
+│   ├── test_utils.hpp           公共断言、异常检查与随机图像
+│   ├── test_mat.cpp             Mat 行为、移动语义与内存复用
+│   ├── test_regressions.cpp     边界尺寸、类型与 JPEG 回归测试
+│   ├── test_pipeline.cpp        输出复用、重叠 ROI、转换与滤波测试
+│   ├── compare/
+│   │   ├── compare_utils.hpp    图像视图与最大绝对误差
+│   │   ├── image.cpp            图像读写、灰度转换与阈值处理
+│   │   ├── geometry.cpp         缩放
+│   │   ├── filter.cpp           滤波与梯度
+│   │   ├── morphology.cpp       形态学
+│   │   ├── draw.cpp             绘图
+│   │   ├── contours.cpp         轮廓与几何拟合
+│   │   └── edge.cpp             Canny
+│   └── bench.cpp                可选性能基准
 ├── samples/
 │   ├── hello.cpp
-│   └── gray.cpp                                                 空
-└── data/                        测试用图
-    ├── test_gray.pgm            64×48 P5
-    ├── test_gray.jpg            同一张图的灰度 JPG
-    ├── test_color.ppm           32×24 P6
-    └── test_color.jpg           同一张图的彩色 JPG
+│   └── gray.cpp                 空文件，待实现
+└── data/                        测试图像
+    ├── test_gray.pgm
+    ├── test_gray.jpg
+    ├── test_color.ppm
+    └── test_color.jpg
 ```
 
-实现进度（截至2026.11.21）：
+## 实现进度（截至 2026.12.28）
 
-```
-core/types.hpp        类型常量、几何类型           完成
-core/check.hpp        MYCV_ASSERT               完成
-core/memory.hpp       对齐分配器                  完成
-core/mat.hpp          Mat                       完成
-io/image.hpp          imread/imwrite            完成（P5/P6 + JPG/JPEG）
-imgproc/color.hpp     cvtColor                  完成（BGR2GRAY）
-imgproc/geom.hpp      resize                    完成（INTER_LINEAR）
-imgproc/thresh.hpp    threshold                 完成（5 种 type）
-imgproc/filter.hpp    convolve2D                完成（通用核）
-imgproc/filter.hpp    blur/sobel                完成
-imgproc/filter.hpp    gaussianBlur              完成（2^8 定点）
-imgproc/filter.hpp    medianBlur                完成（滑动直方图）
-imgproc/filter.hpp    scharr/laplacian          完成
-imgproc/filter.hpp    spatialGradient           完成（16S 输出）
-imgproc/morph.hpp     erode/dilate              完成（三种核）
-imgproc/draw.hpp      line/rect/circle/ellipse  完成
-imgproc/contours.hpp  findContours/拟合          完成
-imgproc/edge.hpp      canny                     完成（L1/L2）
-io/video.hpp          VideoCapture              未实现
-```
+| 模块 | 已实现接口 | 当前支持范围 |
+| --- | --- | --- |
+| 核心类型与内存 | 类型编码、几何类型、`MYCV_ASSERT`、`makeBuffer` | 64 字节对齐分配 |
+| 矩阵与转换 | `Mat`、`create`、`clone`、`roi`、`convertTo`、`saturate_cast` | 同尺寸同类型复用内存，ROI 共享存储，七种深度互转 |
+| 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
+| 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
+| 阈值处理 | `threshold` | 五种固定阈值模式 |
+| 边界处理 | `borderInterpolate`、`copyMakeBorder` | `BORDER_REPLICATE`、`BORDER_REFLECT_101` |
+| 通用滤波 | `filter2D`、`convolve2D`、`sepFilter2D` | 二维互相关与分离滤波，8U 输入，支持 8U、16S、32F、64F 输出 |
+| 平滑 | `blur`、`gaussianBlur`、`medianBlur` | 滑动求和、定点高斯滤波、滑动直方图 |
+| 图像求导 | `sobel`、`scharr`、`laplacian`、`spatialGradient` | 前三者可选输出深度，`spatialGradient` 同时输出两个 16S 梯度分量 |
+| 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
+| 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
+| 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
+
+**待实现**　视频采集与读取（`VideoCapture`）。
 
 依赖单向向下，不反向：
 
@@ -101,6 +112,24 @@ io/video.hpp          VideoCapture              未实现
 ```
 
 
+## 输出复用与滤波深度
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
+    mycv::cvtColor(bgr, gray, mycv::COLOR_BGR2GRAY);
+    mycv::sobel(gray, gx, 1, 0, 3, mycv::DEPTH_16S);
+}
+```
+
+跨帧保留 `gray` 和 `gx`。尺寸与类型一致时，`create` 保留数据、步长及共享关系。输出为 ROI 时写回父图。单输出算子检测到共享存储时先复制输入，临时工作区仍会分配。双输出 `spatialGradient` 要求两个不同的输出对象。若两个输出 ROI 交叠，函数为 `dy` 另行分配。
+
+- `src.convertTo(dst, DEPTH_32F, 1.0 / 255)` 保留通道数，支持七种内置深度。整数输出经 `saturate_cast` 舍入和饱和。
+- `filter2D` 和 `sepFilter2D` 接受 8U 图像、F32C1 核。分离核可以用行或列向量。输出深度支持 8U、16S、32F、64F，传 -1 保持输入深度。
+- `sobel`、`scharr`、`laplacian` 和 `convolve2D` 在旧参数后追加输出深度与边界模式，默认保持 8U。边界按 ROI 自身计算，支持 `BORDER_REFLECT_101` 和 `BORDER_REPLICATE`。
+- 均值、高斯和分离滤波按核高度缓存水平结果。Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
+
 ## 编译与测试
 
 ```bash
@@ -110,8 +139,11 @@ cmake --build build
 cd build && ctest --output-on-failure
 ```
 
+- 找不到 OpenCV 时跳过对拍。可用 `-DMYCV_BUILD_COMPARE_TESTS=OFF` 主动关闭。基准仍需要 OpenCV。
+- 支持 SSE2 的目标自动启用灰度形态学向量化。OpenMP 可用时，灰度转换、缩放和阈值处理在输出达到 524288 像素时最多用四个线程。可用 `-DMYCV_OPENMP=OFF` 关闭。
+- `test_pipeline` 检查复用、交叠 ROI、转换、边界与滤波深度。`test_regressions` 覆盖单行单列、非法深度和 JPEG 失败路径。
 - `test_mat` 只依赖本库，测 Mat 自身行为
-- `test_compare_opencv` 需要系统装的 OpenCV，同一份输入两边各跑一遍逐像素比
+- 安装 OpenCV 后，`test_compare_opencv` 目标构建七个独立的对拍程序。运行 `ctest --test-dir build -R test_compare_opencv` 执行全部对拍。
 
 性能基准单独编，不进 ctest：
 
@@ -121,7 +153,7 @@ cmake --build build --target bench
 taskset -c 0 ./build/tests/bench
 ```
 
-`taskset` 不是可选项：混合架构 CPU 上进程会在 P 核和 E 核之间迁移，结果差近 2 倍。优化记录见 [OPTIMIZATION.md](OPTIMIZATION.md)。
+`taskset` 不是可选项：混合架构 CPU 上进程会在 P 核和 E 核之间迁移，结果差近 2 倍。
 
 ## core — Mat
 
@@ -142,7 +174,7 @@ struct Mat {
 - `makeBuffer` 按 64 字节对齐分配，`F32C1` 才能安全 `reinterpret_cast<float*>`
 
 
-测试：`test_mat.cpp` 64 条 CHECK，覆盖 create/step、ptr↔at 地址一致、clone 独立、ROI 共享、refcount（ROI 活过原图）、非法参数抛异常。
+`test_mat.cpp` 覆盖移动语义、 create/step、ptr↔at 地址一致、clone 独立、ROI 共享、refcount（ROI 活过原图）、非法参数抛异常。
 
 ## core — types / check / memory
 
@@ -170,7 +202,7 @@ void imwrite(const std::string& path, const Mat& m, int jpegQuality = 95);
 - 读数字时多看的那个字符必须 `putback` 回去，否则 `MAXVAL` 后的分隔符被吃掉，整张图偏移一个字节
 - 只支持 `MAXVAL=255`，16 位 PGM 抛异常
 
-测试：往返（写出去再读回来逐像素比）、PIL 交叉验证（`imwrite` 的文件 PIL 能读且像素一致）、cv2 交叉验证、CRLF 头部、ROI 写入（不连续路径）；JPEG 解码和 `cv::imread` **逐字节一致**，编码和 `cv::imwrite` **字节级相同**（同一 quality 下 MD5 一致）。
+测试：往返（写出去再读回来逐像素比）、PIL 交叉验证（`imwrite` 的文件 PIL 能读且像素一致）、cv2 交叉验证、CRLF 头部、ROI 写入（不连续路径）；JPEG 样图解码与 `cv::imread` 逐像素一致。编码测试检查 OpenCV 读回的尺寸和彩色图往返误差。
 
 ## imgproc — cvtColor
 
@@ -187,7 +219,7 @@ gray = (b*3735 + g*19235 + r*9798 + 16384) >> 15
 - 三个系数之和必须等于 `2^15`（32768），否则纯白 255 会算成 256 溢出
 - `s[0]` 是 B，配 3735；写成 `s[0]*9798` 红蓝权重对调，出来是张合理但偏色的灰度图
 
-测试：`test_compare_opencv` 的文件对拍、640×480 随机图、ROI 输入、五个边界色，**全部零容差**。
+测试：`test_compare_opencv_image` 的文件对拍、640×480 随机图、ROI 输入、五个边界色，**全部零容差**。
 
 ## imgproc — resize
 
@@ -213,9 +245,9 @@ Mat threshold(const Mat& src, double thresh, double maxval, int type);
 目前支持五种 type：`BINARY` / `BINARY_INV` / `TRUNC` / `TOZERO` / `TOZERO_INV`，枚举值和 OpenCV 相同（0~4）。
 
 - 比较用 `>` （不用 `>=`）：等于阈值的像素归到暗的一侧（踩坑了。。。）
-- `thresh` 用 `floor`，`maxval` 用 `lround`，然后 clamp 到 0..255。两个参数取整方式不同，（抄袭 OpenCV 的处理方式。。。）
+- `thresh` 用 `floor`，`maxval` 用 `nearbyint`，然后 clamp 到 0..255。两个参数取整方式不同，（抄袭 OpenCV 的处理方式。。。）
 - TRUNC 是 `min(v, t)` 之后必须饱和：`t = -1` 时 `min(v,-1) = -1`，直接赋给 `uint8_t` 会变成 255
-- `dst = src.clone()`：每个分支都要读原值，`clone` 顺便把不连续 ROI 摊平成连续，后面可以一维扫
+- 逐行读写，支持非连续 ROI 和预分配输出。
 - 像素值先提成 `int v`，所有分支在 `int` 域算完，最后一次性转回 `uint8_t`
 
 测试：7 个阈值 × 5 种 type + 6 个 maxval + ROI 输入，**全部零差异**。
@@ -228,7 +260,7 @@ Mat convolve2D(const Mat &src, const Mat &kernel, Point anchor = {-1, -1});
 
 核用 `Mat(F32C1)` 表达，复用 `create` 的 64 字节对齐。`anchor` 只有 `-1` 表示取核中心。
 
-- 舍入用 `std::lrint`（银行家舍入）。与OpenCV的处理保持一致 
+- 整数舍入用 `std::nearbyint`（银行家舍入）。与OpenCV的处理保持一致
 - `sum` 用 `double`：sobel 有负系数，laplace 中心是 -4，结果可能为负，直接转 `uint8_t` 会回绕成亮白
 - 边界是 `BORDER_REFLECT_101`（下标 -1 映到 1，`n` 映到 `n-2`）
 - 偶数核（2×2）锚点是 `kh/2`，不是 `kh/2-1`。约定错了 2×2 的结果会整体往右下偏一格
@@ -294,7 +326,7 @@ void spatialGradient(const Mat &src, Mat &dx, Mat &dy); // 输出 S16C1
 
 - **Scharr 核** `[-3,0,3;-10,0,10;-3,0,3]`（一维 `[3,10,3]` 和 `[-1,0,1]` 的外积），方向精度比 Sobel 高。核和仍是 0、不归一化，8U 输出照样饱和
 - **Laplacian 的两个核**：`ksize=1` 是四邻域 `[0,1,0;1,-4,1;0,1,0]`，`ksize=3` 是八邻域 `[2,0,2;0,-8,0;2,0,2]`（= `[1,2,1]^T ⊗ [1,-2,1]`）。二阶核不能拆成两趟一维
-- **`spatialGradient` 输出 `S16C1`**：16 位装得下 ±1020，**不饱和**，这就是它和 `sobel()` 的区别。输出前先 `create(H, W, S16C1)`，不能复用一个 U8 的 dst
+- **`spatialGradient` 输出 `S16C1`**：16 位装得下 ±1020，**不饱和**，一次计算两个方向。输出前先 `create(H, W, S16C1)`，不能复用一个 U8 的 dst
 - `spatialGradient` 只支持 U8C1（OpenCV 同样如此），多通道抛异常
 
 测试：灰度 + 彩色 × scharr dx/dy、laplacian ksize 1/3 全部零差异；spatialGradient 和 `cv::spatialGradient` 逐元素零差异，另加一条「峰值必须 > 255」的饱和检查；`scharr(1,1)`、`laplacian(5)`、三通道 spatialGradient 都抛异常。速度：640×480 单线程 scharr 2.02 ms、laplacian 2.02 ms、spatialGradient 0.42 ms（核展开省掉了核循环，比走 `convolve2D` 快 5 倍）。
@@ -356,16 +388,16 @@ RotatedRect minAreaRect(const std::vector<Point> &contour);        // 最小旋�
 - `boundingRect` 的宽高是 `max - min + 1`，`+1` 是端点本身
 - `contourArea` 用鞋带公式，`long long` 累加；结果可能为负，取绝对值再乘 0.5
 
-测试：实心矩形、两个分离物体、L 形、带孔方环、单像素、三个物体+噪声，共六组。轮廓数量、每个外接矩形、面积**全部和 OpenCV 一致**（面积差 0 像素）。
+测试：实心矩形、两个分离物体、L 形、带孔方环、单像素、三个物体+噪声，共六组。对拍检查轮廓数量和每个外接矩形，并打印最大面积差。
 
 ### convexHull / minAreaRect
 
 - `convexHull`  **Andrew 单调链** 算法：按 (x,y) 排序，从左到右扫出下凸包、从右到左扫出上凸包，遇到右转就弹栈。`cross <= 0` 去掉共线点，只用整数叉积、没有浮点误差
-- `minAreaRect` 枚举**凸包的每一条边**：最小外接矩形必然有一条边和凸包的某条边共线。每条边方向投影求包围盒，取面积最小的。
+- `minAreaRect` 枚举**凸包的每一条边**：最小外接矩形必然有一条边和凸包的某条边共线。用旋转卡壳维护三个支撑点，沿凸包单向推进。已知凸包后耗时 O(h)，h 为凸包顶点数。
 - `RotatedRect` 的约定是**自己的**：`width >= height`，`angle` 是长边与 x 轴夹角、落在 `[0,180)`。OpenCV 的 `cv::RotatedRect` 是 `angle ∈ (0,90]` 且宽高方向相反，对比前要先归一化
 - **minAreaRect 可能有多解**：三角形沿任一条边扣出的矩形面积相同，正方形和近似圆也一样。所以测试按定义验证（面积一致 + 所有点在框内），不比中心点和角度
 
-测试：轴对齐矩形、旋转 30°、三角形、正方形、16 边形近似圆、随机 200 点。面积和 OpenCV **差 0.00**，所有点都在框内
+测试：轴对齐矩形、旋转 30°、三角形、正方形、16 边形近似圆、随机 200 点。对拍要求面积差小于 1 像素²，输入点最大出界距离小于 0.6 像素。
 
 ## imgproc — edge：canny
 
@@ -385,34 +417,36 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 
 ## 和 OpenCV 的差异
 
-| 函数 | 差异 | 测试容差 |
+下表列出 [OpenCV 对拍测试](tests/compare) 的通过条件。像素误差取所有通道的最大绝对差。零容差仅适用于已测输入和参数组合。
+
+| 功能 | MyOpenCV 支持范围 | 对拍通过条件 |
 |---|---|---|
-| cvtColor(BGR2GRAY) | 逐字节一致 | 0 |
-| resize(INTER_LINEAR) | 最大差 1（OpenCV 走两阶段 `ufixedpoint16` + SIMD） | 1 |
-| threshold | 逐字节一致 | 0 |
-| convolve2D | 逐字节一致（连续输入） | 0 |
-| blur / sobel | 逐字节一致 | 0 |
-| gaussianBlur | 逐字节一致（ksize 3~15、sigma 0~5、含 1×N） | 0 |
-| medianBlur | 逐字节一致（ksize 1~15、含 1×N/1×1/2×2） | 0 |
-| scharr / laplacian | 逐字节一致 | 0 |
-| spatialGradient | 逐元素一致，输出 16S 不饱和 | 0 |
-| canny | 逐字节一致（L1/L2、浮点阈值、小图） | 0 |
-| erode / dilate | 逐字节一致 | 0 |
-| line / rectangle | 逐字节一致 | 0 |
-| findContours | 轮廓数量、外接矩形、面积都和 OpenCV 一致（点顺序不同） | 0 |
-| convexHull | 凸包点数一致 | 0 |
-| minAreaRect | 面积一致（多解时角度可能不同，属正常） | 0 |
-| circle / ellipse | 形状正确，光栅化路径不同（OpenCV 用参数化步进，圆有缺格） | 不对照 |
-| imread / imwrite | PGM/PPM 只支持 P5/P6、8 位；通道转 BGR | 往返零差异 |
-| JPG 解码 | 同一个 libjpeg，逐字节一致 | 0 |
-| JPEG 编码 | 同一 quality 下和 cv::imwrite 字节级相同 | MD5 相同 |
+| `cvtColor`、`threshold` | BGR 转灰度、五种固定阈值模式 | 像素误差为 0 |
+| `resize` | 仅双线性插值 | 缩放误差 ≤ 1，原尺寸误差为 0 |
+| `filter2D`、`convolve2D` | 8U 输入、F32C1 核，按互相关计算。ROI 使用自身边界 | 通过 `convolve2D` 与 `cv::filter2D` 对拍，8U 输出误差为 0 |
+| `sepFilter2D` | 两个 F32C1 一维核 | 使用 Sobel 水平求导核与 `cv::Sobel` 对拍，16S、32F、64F 输出误差为 0 |
+| `blur`、`gaussianBlur`、`medianBlur` | 8U 输入，核尺寸为正奇数。高斯核另有尺寸上限 | 像素误差为 0 |
+| `sobel`、`scharr`、`laplacian` | Sobel 和 Scharr 仅支持 3×3 一阶导，Laplacian 支持核尺寸 1 和 3 | 8U、16S、32F、64F 已测组合误差为 0 |
+| `spatialGradient` | 单通道 8U 输入，输出两个 16S 梯度分量 | 两个方向误差均为 0 |
+| `canny` | 单通道 8U 输入，固定 3×3 Sobel，支持 L1 和 L2 | 边缘图误差为 0 |
+| `erode`、`dilate` | 8U 输入，跳过越界像素 | 像素误差为 0 |
+| `line`、`rectangle` | 已测线段和矩形 | 像素误差为 0 |
+| `circle`、`ellipse` | 光栅化结果可能不同 | 检查对称性、顶点和填充面积，未逐像素对拍 |
+| `findContours`、`boundingRect`、`contourArea` | 只提取外轮廓，点序可能不同 | 轮廓数量和外接矩形须一致。面积差仅打印，不影响测试结果 |
+| `convexHull` | 去除共线中间点 | 仅比较凸包点数 |
+| `minAreaRect` | 长边为宽，角度范围为 [0°, 180°)。最小矩形可能有多解 | 面积差 < 1 像素²，输入点最大出界距离 < 0.6 像素 |
+| PGM / PPM | 仅支持 8 位二进制 P5、P6 | 彩色 PPM 样图解码误差为 0 |
+| JPEG 解码 | 需启用 libjpeg | 彩色和灰度样图解码误差为 0 |
+| JPEG 编码 | 质量参数为 95 的测试样图 | OpenCV 可读回且尺寸一致，彩色图往返误差 < 40。未比较文件哈希 |
 
-## 约束
+[流水线测试](tests/test_pipeline.cpp) 另行检查 `convertTo`、`saturate_cast`、`copyMakeBorder`、输出复用与重叠 ROI。这些检查不依赖 OpenCV。
 
-- 像素类型只有 `U8C1` / `U8C3` / `F32C1`
-- 图像 IO：PGM/PPM（自己解析）+ JPEG（libjpeg），不做 PNG
-- 检查失败抛 `std::runtime_error`，不用 `assert`
-- 4K 以上图像未测 ！（没找素材呢）
+## 约束（截至2026.12.28）
+
+- `Mat::convertTo` 支持 8U、8S、16U、16S、32S、32F、64F，转换时保留通道数。各图像算子支持的输入深度见上表。
+- 图像读写支持 PGM、PPM 和可选的 JPEG，暂不支持 PNG。
+- `MYCV_ASSERT` 检查失败抛出 `std::runtime_error`。不支持的转换或滤波输出深度会抛出 `std::invalid_argument`。
+- 尚未验证超过 4K 的图像。
 
 ## 计划（2027）
 

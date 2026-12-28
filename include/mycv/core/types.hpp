@@ -69,7 +69,7 @@ struct Size2f {
 };
 
 // 旋转矩形：center 是中心，size.width >= size.height，
-// angle 是长边与 x 轴的夹角（度），范围 [0, 90)。
+// angle 是长边与 x 轴的夹角（度），范围 [0, 180)。
 // 注意和 OpenCV 的约定不同：cv::RotatedRect 的 angle 落在 (0, 90]，宽高方向相反
 struct RotatedRect {
     Point2f center;

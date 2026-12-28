@@ -8,5 +8,6 @@ enum ColorCode { COLOR_BGR2GRAY = 6 };
 
 // 只支持 U8C3 -> U8C1。其他 code / 类型抛异常
 Mat cvtColor(const Mat &src, int code);
+void cvtColor(const Mat &input, Mat &dst, int code);
 
 } // namespace mycv

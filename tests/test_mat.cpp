@@ -1,3 +1,5 @@
+#include "test_utils.hpp"
+#include <utility>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -17,16 +19,6 @@ static_assert(mycv::elemSize(mycv::U8C1) == 1, "U8C1 一像素一字节");
 static_assert(mycv::elemSize(mycv::U8C3) == 3, "U8C3 一像素三字节");
 static_assert(mycv::elemSize(mycv::F32C1) == 4, "F32C1 一像素四字节");
 static_assert(mycv::elemSize(7) == 0, "未支持的深度落到 default 返回 0");
-
-static int g_failed = 0;
-
-#define CHECK(cond)                                                                                \
-    do {                                                                                           \
-        if (!(cond)) {                                                                             \
-            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);                            \
-            ++g_failed;                                                                            \
-        }                                                                                          \
-    } while (0)
 
 // 造一张 rows×cols 的 U8C1
 static mycv::Mat makeTestMat(int rows, int cols) {
@@ -86,23 +78,9 @@ static void test_create() {
     CHECK(m.step == 8);
 
     // 非法参数测试
-    int thrown = 0;
-    try {
-        m.create(0, 4, mycv::U8C1);
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        m.create(4, -1, mycv::U8C1);
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        m.create(2, 2, 7); // 未支持的 type
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    CHECK(thrown == 3);
+    CHECK_THROWS(m.create(0, 4, mycv::U8C1));
+    CHECK_THROWS(m.create(4, -1, mycv::U8C1));
+    CHECK_THROWS(m.create(2, 2, 7)); // 未支持的 type
     CHECK(m.rows == 8); // 失败的 create 不该把对象改坏
 }
 
@@ -143,24 +121,10 @@ static void test_access() {
     CHECK(f.at<float>(1, 0) == -4.5f);
 
     // 越界、、空 Mat
-    int thrown = 0;
-    try {
-        g.ptr(-1);
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        g.ptr(3);
-    } catch (const std::exception &) {
-        ++thrown;
-    }
+    CHECK_THROWS(g.ptr(-1));
+    CHECK_THROWS(g.ptr(3));
     mycv::Mat empty;
-    try {
-        empty.ptr(0);
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    CHECK(thrown == 3);
+    CHECK_THROWS(empty.ptr(0));
 }
 
 static void test_clone() {
@@ -223,28 +187,10 @@ static void test_roi() {
     CHECK(inner.at<uint8_t>(0, 0) == img.at<uint8_t>(2, 3));
 
     // 越界 / 负数 / 零尺寸
-    int thrown = 0;
-    try {
-        img.roi({0, 0, 7, 1});
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        img.roi({-1, 0, 2, 2});
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        img.roi({0, 0, 0, 2});
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    try {
-        img.roi({0, 3, 2, 2}); // y+h 越界
-    } catch (const std::exception &) {
-        ++thrown;
-    }
-    CHECK(thrown == 4);
+    CHECK_THROWS(img.roi({0, 0, 7, 1}));
+    CHECK_THROWS(img.roi({-1, 0, 2, 2}));
+    CHECK_THROWS(img.roi({0, 0, 0, 2}));
+    CHECK_THROWS(img.roi({0, 3, 2, 2})); // y+h 越界
 }
 
 static void test_lifetime() {
@@ -277,7 +223,19 @@ static void test_lifetime() {
     CHECK(b.at<uint8_t>(0, 0) == 77);
 }
 
+static void test_move() {
+    auto image = makeTestMat(5, 5);
+    image.at<uint8_t>(2, 2) = 42;
+    mycv::Mat roi = image.roi({1, 1, 2, 2});
+    mycv::Mat moved(std::move(roi));
+    CHECK(roi.empty() && !roi.owner && roi.step == 0);
+    image = std::move(moved);
+    CHECK(moved.empty() && !moved.owner && moved.rows == 0);
+    CHECK(image.step == 5 && image.at<uint8_t>(1, 1) == 42);
+}
+
 int main() {
+    test_move();
     test_create();
     test_create_reuse();
     test_access();
@@ -285,10 +243,5 @@ int main() {
     test_roi();
     test_lifetime();
 
-    if (g_failed == 0) {
-        std::printf("test_mat: all passed\n");
-        return 0;
-    }
-    std::printf("test_mat: %d check(s) failed\n", g_failed);
-    return 1;
+    return testResult("test_mat");
 }

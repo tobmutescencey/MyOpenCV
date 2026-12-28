@@ -1,3 +1,4 @@
+#include "detail.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -7,6 +8,7 @@
 #include <mycv/core/types.hpp>
 #include <mycv/imgproc/geom.hpp>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 namespace mycv {
 namespace {
@@ -50,9 +52,16 @@ void buildTable(int dstN, int srcN, double scale, std::vector<int> &ofs, std::ve
 } // namespace
 
 Mat resize(const Mat &src, Size dstSize, int interpolation) {
+    Mat dst;
+    resize(src, dst, dstSize, interpolation);
+    return dst;
+}
+
+void resize(const Mat &input, Mat &dst, Size dstSize, int interpolation) {
+    const Mat src = detail::readable(input, dst);
 
     if (interpolation != INTER_LINEAR) {
-        throw std::runtime_error("resze: 目前只支持INTER_LINEAR");
+        throw std::runtime_error("resize: 目前只支持INTER_LINEAR");
     }
     MYCV_ASSERT(!src.empty());
     MYCV_ASSERT(dstSize.width > 0 && dstSize.height > 0);
@@ -62,6 +71,30 @@ Mat resize(const Mat &src, Size dstSize, int interpolation) {
     const int dn = dstSize.width;
     const int dm = dstSize.height;
 
+    // 精确缩小一半时，半像素映射让四个权重都等于 1/4。只在最后舍入。
+    if (2LL * dn == src.cols && 2LL * dm == src.rows) {
+        dst.create(dm, dn, src.type);
+        auto half = [&](auto channelsTag) {
+            constexpr size_t C = decltype(channelsTag)::value;
+            detail::parallelRows(dst, [&](int y) {
+                const auto a = src.ptr(2 * y);
+                const auto b = src.ptr(2 * y + 1);
+                auto out = dst.ptr(y);
+                for (size_t x = 0; x < size_t(dn); ++x) {
+                    for (size_t c = 0; c < C; ++c) {
+                        const auto i = 2 * x * C + c;
+                        out[x * C + c] = (a[i] + a[i + C] + b[i] + b[i + C] + 2) >> 2;
+                    }
+                }
+            });
+        };
+        if (cn == 1)
+            half(std::integral_constant<int, 1>{});
+        else
+            half(std::integral_constant<int, 3>{});
+        return;
+    }
+
     const double scaleX = static_cast<double>(src.cols) / dn;
     const double scaleY = static_cast<double>(src.rows) / dm;
 
@@ -70,10 +103,9 @@ Mat resize(const Mat &src, Size dstSize, int interpolation) {
     buildTable(dn, src.cols, scaleX, xofs, xw);
     buildTable(dm, src.rows, scaleY, yofs, yw);
 
-    Mat dst;
     dst.create(dm, dn, src.type);
 
-    for (int dy = 0; dy < dm; ++dy) {
+    detail::parallelRows(dst, [&, cn, dn](int dy) {
         const uint8_t *r0 = src.ptr(yofs[dy]);
         const uint8_t *r1 = src.ptr(std::min(yofs[dy] + 1, src.rows - 1));
         uint8_t *d = dst.ptr(dy);
@@ -93,7 +125,6 @@ Mat resize(const Mat &src, Size dstSize, int interpolation) {
                 d[dx * cn + k] = static_cast<uint8_t>((acc + (1 << (ACC_SHIFT - 1))) >> ACC_SHIFT);
             }
         }
-    }
-    return dst;
+    });
 }
 } // namespace mycv

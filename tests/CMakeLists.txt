@@ -1,30 +1,41 @@
 # 对拍：同一张图跑 mycv 和 cv::，比 max abs diff。需要真 OpenCV。
-find_package(OpenCV REQUIRED)
-message(STATUS "对拍用 OpenCV ${OpenCV_VERSION} from ${OpenCV_DIR}")
-
-# 测试里用 dataPath() 读 data/，数据目录编进二进制，任意目录都能跑
-add_executable(test_mat test_mat.cpp)
-target_link_libraries(test_mat PRIVATE mycv)
-add_test(NAME test_mat COMMAND test_mat)
-
-add_executable(test_compare_opencv test_compare_opencv.cpp)
-target_link_libraries(test_compare_opencv PRIVATE mycv ${OpenCV_LIBS})
-target_compile_definitions(test_compare_opencv PRIVATE MYCV_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
-add_test(NAME test_compare_opencv COMMAND test_compare_opencv)
-
-set_tests_properties(test_mat test_compare_opencv PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
-
-
+option(MYCV_BUILD_COMPARE_TESTS "Build OpenCV comparison tests when available" ON)
 option(MYCV_BUILD_BENCH "构建性能基准程序" OFF)
+if(MYCV_BUILD_BENCH)
+  find_package(OpenCV REQUIRED)
+elseif(MYCV_BUILD_COMPARE_TESTS)
+  find_package(OpenCV QUIET)
+endif()
+
+function(mycv_test name source)
+  add_executable(${name} ${source})
+  target_link_libraries(${name} PRIVATE mycv)
+  if(JPEG_FOUND)
+    target_compile_definitions(${name} PRIVATE MYCV_HAVE_JPEG=1)
+  endif()
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+mycv_test(test_mat test_mat.cpp)
+mycv_test(test_pipeline test_pipeline.cpp)
+mycv_test(test_regressions test_regressions.cpp)
+set_tests_properties(test_regressions PROPERTIES TIMEOUT 10)
+
+if(MYCV_BUILD_COMPARE_TESTS AND OpenCV_FOUND)
+  message(STATUS "对拍用 OpenCV ${OpenCV_VERSION} from ${OpenCV_DIR}")
+  add_custom_target(test_compare_opencv)
+  foreach(module IN ITEMS image geometry filter morphology draw contours edge)
+    set(target test_compare_opencv_${module})
+    mycv_test(${target} compare/${module}.cpp)
+    target_link_libraries(${target} PRIVATE ${OpenCV_LIBS})
+    target_compile_definitions(${target} PRIVATE MYCV_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+    add_dependencies(test_compare_opencv ${target})
+  endforeach()
+elseif(MYCV_BUILD_COMPARE_TESTS)
+  message(STATUS "OpenCV unavailable, skipping comparison tests")
+endif()
+
 if(MYCV_BUILD_BENCH)
   add_executable(bench bench.cpp)
   target_link_libraries(bench PRIVATE mycv ${OpenCV_LIBS})
 endif()
-
-add_executable(test_regressions test_regressions.cpp)
-target_link_libraries(test_regressions PRIVATE mycv)
-if(JPEG_FOUND)
-  target_compile_definitions(test_regressions PRIVATE MYCV_HAVE_JPEG=1)
-endif()
-add_test(NAME test_regressions COMMAND test_regressions)
-set_tests_properties(test_regressions PROPERTIES TIMEOUT 10)

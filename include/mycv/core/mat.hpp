@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mycv/core/saturate.hpp"
 #include "mycv/core/types.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +40,9 @@ struct Mat {
 
     // 尺寸和类型一致时复用原视图，保留内容、共享关系和 ROI 步长。否则重新分配。
     void create(int rows, int cols, int type); // 分配 rows×cols，step = cols*elemSize
+    // 保留通道数，逐标量计算 alpha * src + beta。
+    void convertTo(Mat &dst, int ddepth, double alpha = 1, double beta = 0) const;
+    Mat convertTo(int ddepth, double alpha = 1, double beta = 0) const;
     Mat clone() const; // 深拷贝，新 buffer，连续
     Mat roi(const Rect &r) const; // 共享 owner，data 偏移，同 step
     void release(); // 清空，owner 计数减一

@@ -1,0 +1,11 @@
+#pragma once
+#include <mycv/core/mat.hpp>
+#include <mycv/imgproc/color.hpp>
+#include <mycv/imgproc/contours.hpp>
+#include <mycv/imgproc/draw.hpp>
+#include <mycv/imgproc/edge.hpp>
+#include <mycv/imgproc/filter.hpp>
+#include <mycv/imgproc/geom.hpp>
+#include <mycv/imgproc/morph.hpp>
+#include <mycv/imgproc/thresh.hpp>
+#include <mycv/io/image.hpp>

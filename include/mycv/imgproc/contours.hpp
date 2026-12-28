@@ -20,7 +20,7 @@ double contourArea(const std::vector<Point> &contour);
 // 凸包，顺时针，去掉共线点。点数少于 3 时返回原值
 std::vector<Point> convexHull(std::vector<Point> pts);
 
-// 最小面积外接旋转矩形。内部先求凸包，再沿每条凸包边方向求包围盒取最小的
+// 最小面积外接旋转矩形。先求凸包，再用旋转卡壳在线性时间内求最小包围盒
 RotatedRect minAreaRect(const std::vector<Point> &contour);
 
 } // namespace mycv

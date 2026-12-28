@@ -1,5 +1,6 @@
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <mycv/core/check.hpp>
 #include <mycv/core/mat.hpp>
 #include <mycv/core/memory.hpp>
@@ -24,11 +25,12 @@ Mat &Mat::operator=(Mat &&other) noexcept {
 
 void Mat::create(int r, int c, int t) {
     MYCV_ASSERT(r > 0 && c > 0);
-    MYCV_ASSERT(elemSize(t) > 0);
+    MYCV_ASSERT(t >= 0 && elemSize(t) > 0);
 
     if (data && rows == r && cols == c && type == t) return;
 
     const size_t es = elemSize(t);
+    MYCV_ASSERT(es <= std::numeric_limits<size_t>::max() / r / c);
     const size_t bytes = static_cast<size_t>(r) * static_cast<size_t>(c) * es;
 
     owner = makeBuffer(bytes);
@@ -66,7 +68,7 @@ Mat Mat::clone() const {
 Mat Mat::roi(const Rect &r) const {
     MYCV_ASSERT(!empty());
     MYCV_ASSERT(r.x >= 0 && r.y >= 0 && r.width > 0 && r.height > 0);
-    MYCV_ASSERT(r.x + r.width <= cols && r.y + r.height <= rows);
+    MYCV_ASSERT(r.width <= cols - r.x && r.height <= rows - r.y);
 
     Mat out;
     out.rows = r.height;

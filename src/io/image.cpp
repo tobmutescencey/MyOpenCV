@@ -293,7 +293,7 @@ Mat imread(const std::string &path) {
     return readPnm(path);
 }
 
-void imwrite(const std::string &path, const Mat &m, int jpegQuality) {
+void imwrite(const std::string &path, const Mat &m, [[maybe_unused]] int jpegQuality) {
     MYCV_ASSERT(!m.empty());
     MYCV_ASSERT(depthOf(m.type) == DEPTH_8U); // 只写 8 位
 

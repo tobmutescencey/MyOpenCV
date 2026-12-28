@@ -14,6 +14,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)   # clangd 用
 
 add_library(mycv STATIC
   src/core/mat.cpp
+  src/core/convert.cpp
   src/core/memory.cpp
   src/imgproc/color.cpp
   src/imgproc/geom.cpp
@@ -41,4 +42,12 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
   add_subdirectory(tests)
+endif()
+
+option(MYCV_OPENMP "Parallelize independent image rows with OpenMP" ON)
+if(MYCV_OPENMP)
+  find_package(OpenMP QUIET)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(mycv PRIVATE OpenMP::OpenMP_CXX)
+  endif()
 endif()
