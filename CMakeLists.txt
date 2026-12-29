@@ -32,6 +32,7 @@ add_library(mycv STATIC
   src/features2d/brief.cpp
   src/features2d/orb.cpp
   src/features2d/matcher.cpp
+  src/video/tracking.cpp
 
   # Imgproc
   src/imgproc/color.cpp

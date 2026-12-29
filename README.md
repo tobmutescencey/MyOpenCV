@@ -29,6 +29,7 @@ MyOpenCV/
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── highgui/
 |   |   └──highgui.hpp           SDL2 窗口与键盘事件
+│   ├── video/tracking.hpp       图像金字塔与稀疏光流
 │   ├── calib3d/camera.hpp       相机模型、去畸变和位姿接口
 │   ├── features2d/
 |   |   └──features2d.hpp        二进制特征与匹配
@@ -64,6 +65,7 @@ MyOpenCV/
 │   ├── calib3d/
 |   |   ├── chessboard.cpp       棋盘检测与亚像素定位
 |   |   └── camera.cpp           投影、逆畸变和 PnP 求解
+│   ├── video/tracking.cpp       多尺度 Lucas–Kanade 跟踪
 │   ├── features2d/              BRIEF、ORB 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
@@ -108,6 +110,7 @@ MyOpenCV/
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
 │   ├── test_calibration.cpp     棋盘检测与标定回归
+│   ├── test_tracking.cpp        位移、连续跟踪与异常输入
 │   ├── test_pose_ransac.cpp     含离群点的位姿与坐标轴绘制
 │   ├── test_camera.cpp          投影与位姿恢复
 │   ├── test_orb.cpp             旋转与尺度匹配
@@ -162,6 +165,7 @@ MyOpenCV/
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
 | 棋盘标定 | `cornerSubPix`、`findChessboardCorners`、`calibrateCamera` | 平面标定及内外参联合优化 |
 | 相机几何 | `rodrigues`、`projectPoints`、`undistortPoints`、`initUndistortMap`、`undistort`、`solvePnP` | 已知内参的针孔相机 |
+| 稀疏光流 | `pyrDown`、`buildOpticalFlowPyramid`、`calcOpticalFlowPyrLK` | 金字塔降采样、亚像素跟踪 |
 | 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
@@ -594,6 +598,28 @@ if (!panorama.empty()) mycv::imwrite("panorama.ppm", panorama);
 - 画布覆盖两图的像素中心，支持负偏移。重叠区按像素到各自图像边缘的距离加权，黑色像素也参与融合。两图均未覆盖的区域填黑。
 - 自动配准失败、投影无界或画布超过 6400 万像素时返回空矩阵。重复纹理可能导致误配，明显视差、运动物体或曝光差异可能留下重影或接缝。
 
+## 多尺度 Lucas–Kanade 稀疏光流
+
+```cpp
+// prev 和 next 为相邻两帧、同尺寸 U8C1 灰度图。
+auto points = mycv::goodFeaturesToTrack(prev, 100, .015, 14);
+std::vector<mycv::Point2f> tracked;
+std::vector<uint8_t> status;
+std::vector<float> error;
+mycv::calcOpticalFlowPyrLK(prev, next, points, tracked, status, error);
+for (size_t i = 0; i < points.size(); ++i) {
+    if (!status[i]) continue;
+    auto dx = tracked[i].x - points[i].x;
+    auto dy = tracked[i].y - points[i].y;
+    // dx 和 dy 是相对上一帧的像素位移。
+}
+```
+
+- `pyrDown` 使用 5×5 可分离二项式滤波，镜像边界不重复端点，宽高向上取半。支持 U8C1 和 U8C3。
+- `buildOpticalFlowPyramid` 的第 0 层共享输入灰度图。默认最高层下标为 3，下一层宽或高不大于窗口时提前停止。
+- `calcOpticalFlowPyrLK` 从粗层到细层传递位移，用双线性插值采样，按模板的 Scharr 梯度迭代。默认窗口 21×21，最多迭代 30 次，步长阈值 0.01 像素，最小特征值阈值 0.0001。窗口边长必须为至少 3 的奇数，面积最多 1048576 像素。
+- 输出顺序与输入一致，允许原地更新点集。纹理不足或点中心越界时 status 为 0，坐标保留输入值，error 为正无穷。成功时 error 为末帧与模板窗口的灰度平均绝对差。遮挡、重复纹理或大幅光照变化仍可能导致误跟踪。
+
 ## HighGUI 实时预览
 
 安装 SDL2 开发包后重新配置。Linux 下可运行以下示例，按 Q、Esc 或关闭窗口退出。末尾加帧数（例如 `./build/sample_preview 60`）可自动结束。
@@ -604,7 +630,12 @@ cmake --build build --target sample_preview
 ./build/sample_preview
 ```
 
-按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配，5 为 ORB 匹配，6 为 ORB + RANSAC。绿色圆圈标出角点。
+按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配，5 为 ORB 匹配，6 为 ORB + RANSAC，7 为光流轨迹。
+
+- `./build/sample_preview --flow` 使用模拟运动图案，无需摄像头。末尾加帧数可自动退出。
+- `./build/sample_preview 0 7` 使用摄像头。黄色点表示当前跟踪位置，蓝色线条显示最近 24 帧的轨迹。空格清空轨迹并重新检测。
+- 模式 7 剔除正反向跟踪偏差大于 1 像素或正向灰度误差大于 25 的点。剩余点少于 60 时补充 Shi-Tomasi 角点，最多 100 个。
+
 运行 `./build/sample_preview 0 5` 可直接用 ORB 匹配参考帧和当前帧。空格重设参考帧，橙线连接互为最近邻且汉明距离不超过 48 的点。48 是演示阈值，仍可能误匹配。
 运行 `./build/sample_preview 0 6` 只显示通过 RANSAC 的匹配。示例最多采样 250 次，至少有 8 个内点时才绘制匹配和有效的参考帧投影边界（青色）。
 也可以用 `./build/sample_preview 0 1` 直接进入 Shi-Tomasi 模式，第一个参数 0 表示不限帧数。

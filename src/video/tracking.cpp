@@ -1,0 +1,198 @@
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <mycv/core/check.hpp>
+#include <mycv/imgproc/filter.hpp>
+#include <mycv/video/tracking.hpp>
+
+namespace mycv {
+namespace {
+int half(int n) { return n / 2 + n % 2; }
+
+void checkPyramid(const Mat &gray, Size window, int maxLevel) {
+    MYCV_ASSERT(!gray.empty() && gray.type == U8C1 && maxLevel >= 0);
+    MYCV_ASSERT(window.width >= 3 && window.height >= 3 && window.width % 2 && window.height % 2);
+    MYCV_ASSERT(int64_t(window.width) * window.height <= 1024 * 1024);
+}
+
+bool inside(const Mat &image, double x, double y) {
+    return x >= 0 && y >= 0 && x < image.cols && y < image.rows;
+}
+
+// 同一窗口的采样点共享小数部分。仅在越界时镜像，逐行读取以支持非连续 ROI。
+void patch(const Mat &image, double x, double y, int width, int height, float *dst) {
+    int left = int(x) - width / 2, top = int(y) - height / 2;
+    float fx = float(x - int(x)), fy = float(y - int(y));
+    bool interior = left >= 0 && int64_t(left) + width < image.cols;
+    for (int i = 0; i < height; ++i) {
+        auto a = image.ptr(borderInterpolate(int64_t(top) + i, image.rows, BORDER_REFLECT_101));
+        auto b = image.ptr(borderInterpolate(int64_t(top) + i + 1, image.rows, BORDER_REFLECT_101));
+        for (int j = 0; j < width; ++j) {
+            int64_t u = int64_t(left) + j;
+            int x0 = interior ? int(u) : borderInterpolate(u, image.cols, BORDER_REFLECT_101);
+            int x1 =
+                interior ? int(u + 1) : borderInterpolate(u + 1, image.cols, BORDER_REFLECT_101);
+            float p = a[x0] + fx * (a[x1] - a[x0]);
+            float q = b[x0] + fx * (b[x1] - b[x0]);
+            *dst++ = p + fy * (q - p);
+        }
+    }
+}
+
+struct Pixel {
+    float value, dx, dy;
+};
+
+struct Tracker {
+    int w, h;
+    std::vector<float> buffer;
+    std::vector<Pixel> pixels;
+
+    explicit Tracker(Size size)
+        : w(size.width), h(size.height), buffer((w + 2) * (h + 2)), pixels(w * h) {}
+
+    bool track(const Mat &prev, const Mat &next, double x, double y, double &u, double &v,
+               int iterations, double epsilon, double minEigenvalue, float &error) {
+        if (!inside(prev, x, y) || !inside(next, u, v)) return false;
+        int stride = w + 2;
+        patch(prev, x, y, stride, h + 2, buffer.data());
+        double a = 0, b = 0, c = 0;
+        // 仅在模板窗口内计算 Scharr 梯度。固定模板，迭代期间复用 2×2 法矩阵。
+        for (int i = 0; i < h; ++i) {
+            for (int j = 0; j < w; ++j) {
+                auto p = buffer.data() + (i + 1) * stride + j + 1;
+                auto top = p - stride, bottom = p + stride;
+                float gx =
+                    (3 * (top[1] - top[-1] + bottom[1] - bottom[-1]) + 10 * (p[1] - p[-1])) / 32;
+                float gy =
+                    (3 * (bottom[-1] - top[-1] + bottom[1] - top[1]) + 10 * (bottom[0] - top[0])) /
+                    32;
+                pixels[i * w + j] = {*p, gx, gy};
+                a += gx * gx;
+                b += gx * gy;
+                c += gy * gy;
+            }
+        }
+        double det = a * c - b * b;
+        double eigen = (a + c - std::hypot(a - c, 2 * b)) / (2 * 1024.0 * w * h);
+        if (det <= 0 || eigen < minEigenvalue) return false;
+        double lastX = 0, lastY = 0;
+        for (int iter = 0; iter < iterations; ++iter) {
+            patch(next, u, v, w, h, buffer.data());
+            double sx = 0, sy = 0;
+            for (int i = 0; i < w * h; ++i) {
+                double residual = pixels[i].value - buffer[i];
+                sx += residual * pixels[i].dx;
+                sy += residual * pixels[i].dy;
+            }
+            double dx = (c * sx - b * sy) / det, dy = (a * sy - b * sx) / det;
+            u += dx;
+            v += dy;
+            if (!inside(next, u, v)) return false;
+            if (std::hypot(dx, dy) <= epsilon) break;
+            if (iter && std::abs(dx + lastX) < .01 && std::abs(dy + lastY) < .01) {
+                u -= dx * .5;
+                v -= dy * .5;
+                break;
+            }
+            lastX = dx;
+            lastY = dy;
+        }
+        patch(next, u, v, w, h, buffer.data());
+        double total = 0;
+        for (int i = 0; i < w * h; ++i)
+            total += std::abs(pixels[i].value - buffer[i]);
+        error = float(total / (w * h));
+        return true;
+    }
+};
+} // namespace
+
+void pyrDown(const Mat &input, Mat &dst) {
+    MYCV_ASSERT(!input.empty() && (input.type == U8C1 || input.type == U8C3));
+    Mat src = input.owner == dst.owner ? input.clone() : input;
+    int cn = channels(src.type);
+    dst.create(half(src.rows), half(src.cols), src.type);
+    // 横纵各用 [1,4,6,4,1]，总权重 256。环形缓存保留最近五行横向和。
+    size_t width = size_t(dst.cols) * cn;
+    std::vector<int> rows(5 * width);
+    std::vector<int> indices(size_t(dst.cols) * 5);
+    for (int x = 0; x < dst.cols; ++x)
+        for (int j = 0; j < 5; ++j)
+            indices[size_t(x) * 5 + j] =
+                borderInterpolate(2LL * x + j - 2, src.cols, BORDER_REFLECT_101);
+    for (int y = 0; y < dst.rows; ++y) {
+        for (int j = y ? 3 : 0; j < 5; ++j) {
+            int64_t index = 2LL * y + j;
+            auto s = src.ptr(borderInterpolate(index - 2, src.rows, BORDER_REFLECT_101));
+            auto row = rows.data() + (index % 5) * width;
+            for (int x = 0; x < dst.cols; ++x) {
+                auto at = indices.data() + size_t(x) * 5;
+                for (int k = 0; k < cn; ++k) {
+                    auto get = [&](int i) { return s[size_t(at[i]) * cn + k]; };
+                    *row++ = get(0) + 4 * get(1) + 6 * get(2) + 4 * get(3) + get(4);
+                }
+            }
+        }
+        const int *r[5];
+        for (int j = 0; j < 5; ++j)
+            r[j] = rows.data() + ((2LL * y + j) % 5) * width;
+        auto out = dst.ptr(y);
+        for (size_t i = 0; i < width; ++i)
+            out[i] = (r[0][i] + 4 * r[1][i] + 6 * r[2][i] + 4 * r[3][i] + r[4][i] + 128) >> 8;
+    }
+}
+
+Mat pyrDown(const Mat &src) {
+    Mat dst;
+    pyrDown(src, dst);
+    return dst;
+}
+
+std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window, int maxLevel) {
+    checkPyramid(gray, window, maxLevel);
+    std::vector<Mat> levels{gray};
+    while (int(levels.size()) <= maxLevel && half(levels.back().cols) > window.width &&
+           half(levels.back().rows) > window.height)
+        levels.push_back(pyrDown(levels.back()));
+    return levels;
+}
+
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Size window, int maxLevel, int maxIterations,
+                          double epsilon, double minEigenvalue) {
+    checkPyramid(prev, window, maxLevel);
+    MYCV_ASSERT(next.type == U8C1 && next.rows == prev.rows && next.cols == prev.cols &&
+                !next.empty());
+    MYCV_ASSERT(maxIterations > 0 && std::isfinite(epsilon) && epsilon >= 0);
+    MYCV_ASSERT(std::isfinite(minEigenvalue) && minEigenvalue >= 0);
+    nextPoints = prevPoints;
+    status.assign(prevPoints.size(), 0);
+    error.assign(prevPoints.size(), std::numeric_limits<float>::infinity());
+    if (prevPoints.empty()) return;
+    auto a = buildOpticalFlowPyramid(prev, window, maxLevel);
+    auto b = buildOpticalFlowPyramid(next, window, maxLevel);
+    Tracker tracker(window);
+    for (size_t i = 0; i < prevPoints.size(); ++i) {
+        auto p = prevPoints[i];
+        if (!inside(prev, p.x, p.y)) continue;
+        double dx = 0, dy = 0;
+        for (int level = int(a.size()) - 1; level >= 0; --level) {
+            double x = std::ldexp(p.x, -level), y = std::ldexp(p.y, -level);
+            double u = x + 2 * dx, v = y + 2 * dy;
+            float residual;
+            bool ok = tracker.track(a[level], b[level], x, y, u, v, maxIterations, epsilon,
+                                    minEigenvalue, residual);
+            // 粗层纹理不足时保留已有位移，让更细一层重试。
+            dx = ok ? u - x : 2 * dx;
+            dy = ok ? v - y : 2 * dy;
+            if (level == 0 && ok) {
+                nextPoints[i] = {float(u), float(v)};
+                status[i] = 1;
+                error[i] = residual;
+            }
+        }
+    }
+}
+} // namespace mycv

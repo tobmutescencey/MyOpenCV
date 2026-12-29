@@ -1,0 +1,20 @@
+#pragma once
+#include <mycv/core/mat.hpp>
+#include <vector>
+
+namespace mycv {
+// 5×5 二项式低通后取偶数行列，宽高向上取半。支持 U8C1 和 U8C3。
+Mat pyrDown(const Mat &src);
+void pyrDown(const Mat &src, Mat &dst);
+
+// 第 0 层共享原图，下一层不大于窗口时停止。maxLevel 为最高层下标。
+std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window = {21, 21}, int maxLevel = 3);
+
+// 同尺寸 U8C1 图像间的稀疏光流。status 为 1 表示可用，error 是窗口灰度平均绝对差。
+// 失败点保留原始坐标，误差为正无穷。prevPoints 和 nextPoints 可为同一对象。
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Size window = {21, 21}, int maxLevel = 3,
+                          int maxIterations = 30, double epsilon = .01,
+                          double minEigenvalue = 1e-4);
+} // namespace mycv
