@@ -3,6 +3,7 @@
 #include <mycv/core/mat.hpp>
 #include <mycv/core/types.hpp>
 #include <mycv/imgproc/filter.hpp>
+#include <vector>
 namespace mycv {
 
 enum InterpFlag { INTER_NEAREST = 0, INTER_LINEAR = 1 };
@@ -14,6 +15,14 @@ void resize(const Mat &input, Mat &dst, Size dstSize, int interpolation = INTER_
 Mat getRotationMatrix2D(Point2f center, double angle, double scale);
 Mat getAffineTransform(const Point2f (&src)[3], const Point2f (&dst)[3]);
 Mat getPerspectiveTransform(const Point2f (&src)[4], const Point2f (&dst)[4]);
+
+constexpr int RANSAC = 8;
+// 估计从 src 到 dst 的 3×3 F64C1 单应矩阵。method=0 使用全部点，RANSAC 按目标像素误差筛选。
+// mask 为 N×1 U8C1，内点为 1。点数不足或退化时返回空矩阵和全零掩码。
+Mat findHomography(const std::vector<Point2f> &src, const std::vector<Point2f> &dst, int method = 0,
+                   double threshold = 3.0);
+Mat findHomography(const std::vector<Point2f> &src, const std::vector<Point2f> &dst, int method,
+                   double threshold, Mat &mask, int maxIters = 2000, double confidence = 0.995);
 
 // 默认传入源到目标的矩阵。插值标志按位或 WARP_INVERSE_MAP 时直接使用目标到源矩阵。
 constexpr int WARP_INVERSE_MAP = 16;
@@ -31,6 +40,7 @@ void warpPerspective(const Mat &src, Mat &dst, const Mat &matrix, Size size,
 Mat remap(const Mat &src, const Mat &mapX, const Mat &mapY, int interpolation = INTER_LINEAR,
           BorderType border = BORDER_CONSTANT, Scalar value = {});
 void remap(const Mat &src, Mat &dst, const Mat &mapX, const Mat &mapY,
-           int interpolation = INTER_LINEAR, BorderType border = BORDER_CONSTANT, Scalar value = {});
+           int interpolation = INTER_LINEAR, BorderType border = BORDER_CONSTANT,
+           Scalar value = {});
 
 } // namespace mycv

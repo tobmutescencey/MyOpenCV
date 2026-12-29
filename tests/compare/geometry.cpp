@@ -1,4 +1,5 @@
 #include "compare_utils.hpp"
+#include <opencv2/calib3d.hpp>
 
 // 5. resize：OpenCV 内部走两阶段定点 + SIMD，逐位对齐不现实，容差 1
 static void testResize() {
@@ -64,7 +65,33 @@ static void testWarp() {
     }
 }
 
+static void testHomography() {
+    std::vector<mycv::Point2f> src, dst;
+    std::vector<cv::Point2f> a, b;
+    for (int i = 0; i < 48; ++i) {
+        float x = (i % 8) * 40, y = (i / 8) * 30;
+        float w = 1 + .001f * x + .002f * y;
+        float u = (x + .1f * y + 8) / w, v = (.2f * x + y - 5) / w;
+        src.push_back({x, y});
+        dst.push_back({u, v});
+        a.emplace_back(x, y);
+        b.emplace_back(u, v);
+    }
+    CHECK(maxDiff(mycv::findHomography(src, dst), cv::findHomography(a, b)) < 1e-4);
+    for (int i = 0; i < 48; i += 4) {
+        dst[i].x += 50;
+        b[i].x += 50;
+    }
+    cv::Mat expected;
+    mycv::Mat mask;
+    auto ref = cv::findHomography(a, b, cv::RANSAC, 1, expected);
+    auto h = mycv::findHomography(src, dst, mycv::RANSAC, 1, mask);
+    CHECK(maxDiff(h, ref) < 1e-4);
+    CHECK(maxDiff(mask, expected) == 0);
+}
+
 int main() {
+    testHomography();
     testResize();
     testWarp();
     return testResult("test_compare_opencv_geometry");

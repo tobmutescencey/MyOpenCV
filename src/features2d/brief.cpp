@@ -1,3 +1,4 @@
+#include "brief.hpp"
 #include <array>
 #include <cmath>
 #include <mycv/core/check.hpp>
@@ -26,6 +27,25 @@ std::array<Pair, 256> makePattern() {
 }
 } // namespace
 
+void detail::describeBrief(const Mat &smooth, int x, int y, double radians, uint8_t *row) {
+    static const auto pattern = makePattern();
+    const double c = std::cos(radians), s = std::sin(radians);
+    auto sample = [&](Point d) {
+        if (radians == 0) return smooth.ptr(y + d.y)[x + d.x];
+        int u = int(std::lround(c * d.x - s * d.y));
+        int v = int(std::lround(s * d.x + c * d.y));
+        return smooth.ptr(y + v)[x + u];
+    };
+    for (int j = 0; j < 32; ++j) {
+        int byte = 0;
+        for (int bit = 0; bit < 8; ++bit) {
+            auto pair = pattern[8 * j + bit];
+            if (sample(pair.a) < sample(pair.b)) byte |= 1 << bit;
+        }
+        row[j] = uint8_t(byte);
+    }
+}
+
 BinaryFeatures brief(const Mat &gray, const std::vector<Point2f> &points) {
     MYCV_ASSERT(!gray.empty() && gray.type == U8C1);
     BinaryFeatures result;
@@ -36,22 +56,12 @@ BinaryFeatures brief(const Mat &gray, const std::vector<Point2f> &points) {
     }
     if (result.points.empty()) return result;
     MYCV_ASSERT(result.points.size() <= size_t(INT32_MAX));
-    static const auto pattern = makePattern();
     Mat smooth = blur(gray, {5, 5});
     result.descriptors.create(int(result.points.size()), 32, U8C1);
     for (int i = 0; i < result.descriptors.rows; ++i) {
         auto p = result.points[i];
         int x = int(std::round(p.x)), y = int(std::round(p.y));
-        auto sample = [&](Point d) { return smooth.ptr(y + d.y)[x + d.x]; };
-        auto row = result.descriptors.ptr(i);
-        for (int j = 0; j < 32; ++j) {
-            int byte = 0;
-            for (int bit = 0; bit < 8; ++bit) {
-                auto pair = pattern[8 * j + bit];
-                if (sample(pair.a) < sample(pair.b)) byte |= 1 << bit;
-            }
-            row[j] = uint8_t(byte);
-        }
+        detail::describeBrief(smooth, x, y, 0, result.descriptors.ptr(i));
     }
     return result;
 }

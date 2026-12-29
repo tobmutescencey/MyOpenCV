@@ -59,10 +59,11 @@ MyOpenCV/
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
 │   ├── highgui/highgui.cpp      SDL2 窗口与键盘事件
-│   ├── features2d/              BRIEF 和 BFMatcher
+│   ├── features2d/              BRIEF、ORB 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
+│   │   ├── homography.cpp       归一化 DLT 与 RANSAC
 │   │   ├── warp.cpp             坐标变换与反向采样
 │   │   ├── geom.cpp
 │   │   ├── thresh.cpp
@@ -100,8 +101,10 @@ MyOpenCV/
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
+│   ├── test_orb.cpp             旋转与尺度匹配
 │   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
 │   ├── test_corners.cpp         角点检测与筛选
+│   ├── test_homography.cpp      单应矩阵与内点筛选
 │   ├── test_warp.cpp            几何变换与边界测试
 │   ├── test_highgui.cpp         模拟窗口与事件
 │   └── bench.cpp                可选性能基准
@@ -130,6 +133,7 @@ MyOpenCV/
 | 线性代数 | `determinant`、`solve`、`invert`、`lu`、`qr`、`svd` | 单通道 32F、64F |
 | 矩阵乘法 | `A * B`、`gemm` | 32F、64F 实数和复数矩阵，支持转置、加权和累加 |
 | 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
+| 单应矩阵 | `findHomography` | 全点拟合、RANSAC 与内点掩码 |
 | 几何变换 | `warpAffine`、`warpPerspective`、`remap` | 最近邻、双线性插值 |
 | 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
 | 阈值处理 | `threshold` | 五种固定阈值模式 |
@@ -140,7 +144,7 @@ MyOpenCV/
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
-| 特征匹配 | `brief`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
+| 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
 
@@ -416,12 +420,53 @@ for (auto m : matcher.match(a.descriptors, b.descriptors)) {
 `brief` 将坐标四舍五入后采样，跳过非有限坐标及中心距边缘不足 15 像素的点。
 先做 5×5 均值滤波，再比较固定的 256 对像素，按低位优先打包。每行 32 字节，
 行号对应返回的 points。没有有效点时返回空矩阵。采样模式由本项目定义，两侧应使用相同实现；
-当前没有方向和尺度补偿。
+单独调用 `brief` 时没有方向和尺度补偿。
 
 `norm(a, b, NORM_HAMMING)` 统计两个同尺寸 U8C1 矩阵按位异或后的置位数，单输入时直接统计置位数。
 `BFMatcher` 仅支持等宽 U8C1 描述子的汉明距离，默认单向匹配。同距优先选择较小行号。
 开启交叉验证时仅保留互为最近邻的点。关闭交叉验证后可用 `knnMatch(query, train, 2)`
 获取每行最多两个近邻，使用距离比筛选前先检查该行是否有两个结果。
+
+## ORB 多尺度特征
+
+```cpp
+auto a = mycv::orb(grayA);
+auto b = mycv::orb(grayB);
+mycv::BFMatcher matcher(mycv::NORM_HAMMING, true);
+auto matches = matcher.match(a.descriptors, b.descriptors);
+```
+
+`orb(gray, maxFeatures = 500, scaleFactor = 1.2, levels = 8, fastThreshold = 20)`
+接受 U8C1 灰度图。特征上限为 0 时返回空结果，缩放因子须大于 1，层数范围为 1–64，
+FAST 阈值范围为 0–255。各层用 FAST-9 检测、Harris 排序，跳过距边缘不足 20 像素的点。
+在半径 15 的圆内计算灰度质心方向，再旋转本项目的 BRIEF 采样点对。
+与 OpenCV 的 ORB 采样模式不同，匹配两侧都应使用本项目的 `orb`。
+
+返回的 `OrbFeatures` 中，`points` 为原图坐标，`angles` 为从向右方向顺时针计量的角度（度），
+`octaves` 为实际金字塔层号（原图为 0），与 `descriptors` 每行的 32 字节一一对应。
+
+## 单应矩阵与 RANSAC
+
+```cpp
+// a、b 是上面的 ORB 结果。匹配方向决定 H 将图 A 的点投影到图 B。
+std::vector<mycv::Point2f> src, dst;
+for (auto m : matches) {
+    if (m.distance > 48) continue;
+    src.push_back(a.points[m.queryIdx]);
+    dst.push_back(b.points[m.trainIdx]);
+}
+mycv::Mat mask;
+auto H = mycv::findHomography(src, dst, mycv::RANSAC, 3.0, mask);
+if (!H.empty()) {
+    auto aligned = mycv::warpPerspective(grayA, H, {grayB.cols, grayB.rows});
+}
+```
+
+默认方法 0 用全部点做归一化 DLT，通过 SVD 求解。RANSAC 每次抽取四对点，
+按目标图上的欧氏重投影误差筛选内点，默认阈值 3 像素，最多 2000 次，目标置信度 0.995。
+使用固定随机种子，并尝试用内点重新拟合。输出 H 为 3×3 F64C1，mask 为 N×1 U8C1，
+第 i 行为 1 表示接受第 i 对输入点。点数不足四对或无法求解时返回空矩阵，掩码清零。
+单应模型适合平面目标或相机绕光心旋转，存在明显视差时无法同时对齐所有深度。
 
 ## HighGUI 实时预览
 
@@ -433,8 +478,9 @@ cmake --build build --target sample_preview
 ./build/sample_preview
 ```
 
-按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配。绿色圆圈标出角点。
-运行 `./build/sample_preview 0 4` 可直接匹配参考帧和当前帧。空格重设参考帧，橙线连接互为最近邻且汉明距离不超过 48 的点。48 是演示阈值，仍可能误匹配。
+按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配，5 为 ORB 匹配，6 为 ORB + RANSAC。绿色圆圈标出角点。
+运行 `./build/sample_preview 0 5` 可直接用 ORB 匹配参考帧和当前帧。空格重设参考帧，橙线连接互为最近邻且汉明距离不超过 48 的点。48 是演示阈值，仍可能误匹配。
+运行 `./build/sample_preview 0 6` 只显示通过 RANSAC 的匹配。示例最多采样 250 次，至少有 8 个内点时才绘制匹配和有效的参考帧投影边界（青色）。
 也可以用 `./build/sample_preview 0 1` 直接进入 Shi-Tomasi 模式，第一个参数 0 表示不限帧数。
 
 在主线程调用以下接口。显示循环中每帧调用一次 `waitKey` 处理事件。
