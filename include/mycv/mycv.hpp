@@ -17,6 +17,7 @@
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
 #include <mycv/imgproc/morph.hpp>
+#include <mycv/imgproc/stitch.hpp>
 #include <mycv/imgproc/thresh.hpp>
 
 #include <mycv/io/image.hpp>

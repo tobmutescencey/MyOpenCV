@@ -33,6 +33,7 @@ MyOpenCV/
 |   |   └──features2d.hpp        二进制特征与匹配
 │   ├── imgproc/
 │   │   ├── color.hpp            BGR 转灰度
+│   │   ├── stitch.hpp           双图拼接接口
 │   │   ├── geom.hpp             缩放、仿射、透视和重映射
 │   │   ├── thresh.hpp           五种阈值处理
 │   │   ├── filter.hpp           边界处理、互相关、分离滤波、平滑与求导
@@ -63,6 +64,7 @@ MyOpenCV/
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
+│   │   ├── stitch.cpp           自动配准、画布计算与羽化融合
 │   │   ├── homography.cpp       归一化 DLT 与 RANSAC
 │   │   ├── warp.cpp             坐标变换与反向采样
 │   │   ├── geom.cpp
@@ -104,11 +106,13 @@ MyOpenCV/
 │   ├── test_orb.cpp             旋转与尺度匹配
 │   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
 │   ├── test_corners.cpp         角点检测与筛选
+│   ├── test_stitch.cpp          配准与拼接测试
 │   ├── test_homography.cpp      单应矩阵与内点筛选
 │   ├── test_warp.cpp            几何变换与边界测试
 │   ├── test_highgui.cpp         模拟窗口与事件
 │   └── bench.cpp                可选性能基准
 ├── samples/
+│   ├── stitch.cpp               命令行拼接两张图
 │   ├── preview.cpp              实时摄像头预览
 │   ├── capture.cpp              采集并保存单帧
 │   ├── hello.cpp
@@ -133,6 +137,7 @@ MyOpenCV/
 | 线性代数 | `determinant`、`solve`、`invert`、`lu`、`qr`、`svd` | 单通道 32F、64F |
 | 矩阵乘法 | `A * B`、`gemm` | 32F、64F 实数和复数矩阵，支持转置、加权和累加 |
 | 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
+| 图像拼接 | `stitch` | 双图自动配准、手动指定单应矩阵、羽化融合 |
 | 单应矩阵 | `findHomography` | 全点拟合、RANSAC 与内点掩码 |
 | 几何变换 | `warpAffine`、`warpPerspective`、`remap` | 最近邻、双线性插值 |
 | 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
@@ -467,6 +472,27 @@ if (!H.empty()) {
 使用固定随机种子，并尝试用内点重新拟合。输出 H 为 3×3 F64C1，mask 为 N×1 U8C1，
 第 i 行为 1 表示接受第 i 对输入点。点数不足四对或无法求解时返回空矩阵，掩码清零。
 单应模型适合平面目标或相机绕光心旋转，存在明显视差时无法同时对齐所有深度。
+
+## 双图自动拼接
+
+两张照片需要有纹理清晰的公共区域，适合拍摄平面物体或绕光心旋转相机。第一张图固定，第二张图变换到第一张图的坐标系。
+
+```bash
+cmake --build build --target sample_stitch
+./build/sample_stitch left.ppm right.ppm panorama.ppm
+```
+
+输入须同为 U8C1 灰度图或 U8C3 BGR 图。输出文件会覆盖同名文件，启用 libjpeg 时也可使用 JPEG。
+
+```cpp
+auto panorama = mycv::stitch(base, other);
+if (!panorama.empty()) mycv::imwrite("panorama.ppm", panorama);
+```
+
+- 默认用 ORB 提取特征，通过双向最近邻和 0.8 距离比筛选匹配，再用 RANSAC 估计单应矩阵。至少需要 8 个内点，且内点占比不低于 25%。
+- 已知第二张图到第一张图的变换时可用 `stitch(base, other, H)`，H 为 3×3 单通道浮点矩阵。此时跳过自动配准。
+- 画布覆盖两图的像素中心，支持负偏移。重叠区按像素到各自图像边缘的距离加权，黑色像素也参与融合。两图均未覆盖的区域填黑。
+- 自动配准失败、投影无界或画布超过 6400 万像素时返回空矩阵。重复纹理可能导致误配，明显视差、运动物体或曝光差异可能留下重影或接缝。
 
 ## HighGUI 实时预览
 

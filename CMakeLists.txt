@@ -35,6 +35,7 @@ add_library(mycv STATIC
   src/imgproc/geom.cpp
   src/imgproc/warp.cpp
   src/imgproc/homography.cpp
+  src/imgproc/stitch.cpp
   src/imgproc/thresh.cpp
   src/imgproc/filter.cpp
   src/imgproc/morph.cpp
@@ -87,3 +88,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(sample_capture EXCLUDE_FROM_ALL samples/capture.cpp)
   target_link_libraries(sample_capture PRIVATE mycv)
 endif()
+
+add_executable(sample_stitch EXCLUDE_FROM_ALL samples/stitch.cpp)
+target_link_libraries(sample_stitch PRIVATE mycv)
