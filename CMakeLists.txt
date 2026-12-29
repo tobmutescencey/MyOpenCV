@@ -27,6 +27,7 @@ add_library(mycv STATIC
   src/core/linalg.cpp
 
   src/calib3d/camera.cpp
+  src/calib3d/chessboard.cpp
 
   src/features2d/brief.cpp
   src/features2d/orb.cpp
@@ -96,3 +97,6 @@ target_link_libraries(sample_stitch PRIVATE mycv)
 
 add_executable(sample_pose EXCLUDE_FROM_ALL samples/pose.cpp)
 target_link_libraries(sample_pose PRIVATE mycv)
+
+add_executable(sample_calibrate EXCLUDE_FROM_ALL samples/calibrate.cpp)
+target_link_libraries(sample_calibrate PRIVATE mycv)

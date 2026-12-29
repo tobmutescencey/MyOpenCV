@@ -61,7 +61,9 @@ MyOpenCV/
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
 │   ├── highgui/highgui.cpp      SDL2 窗口与键盘事件
-│   ├── calib3d/camera.cpp       投影、逆畸变和 PnP 求解
+│   ├── calib3d/
+|   |   ├── chessboard.cpp       棋盘检测与亚像素定位
+|   |   └── camera.cpp           投影、逆畸变和 PnP 求解
 │   ├── features2d/              BRIEF、ORB 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
@@ -105,6 +107,7 @@ MyOpenCV/
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
+│   ├── test_calibration.cpp     棋盘检测与标定回归
 │   ├── test_camera.cpp          投影与位姿恢复
 │   ├── test_orb.cpp             旋转与尺度匹配
 │   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
@@ -116,12 +119,14 @@ MyOpenCV/
 │   └── bench.cpp                可选性能基准
 ├── samples/
 │   ├── stitch.cpp               命令行拼接两张图
+│   ├── calibrate.cpp            摄像头和照片标定示例
 │   ├── pose.cpp                 模拟立方体位姿估计
 │   ├── preview.cpp              实时摄像头预览
 │   ├── capture.cpp              采集并保存单帧
 │   ├── hello.cpp
 │   └── gray.cpp                 空文件，待实现
 └── data/                        测试图像
+    ├── chessboard_9x6.svg       A4 横向棋盘，每格 25 mm
     ├── test_gray.pgm
     ├── test_gray.jpg
     ├── test_color.ppm
@@ -153,6 +158,7 @@ MyOpenCV/
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 棋盘标定 | `cornerSubPix`、`findChessboardCorners`、`calibrateCamera` | 平面标定及内外参联合优化 |
 | 相机几何 | `rodrigues`、`projectPoints`、`undistortPoints`、`initUndistortMap`、`undistort`、`solvePnP` | 已知内参的针孔相机 |
 | 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
@@ -436,6 +442,43 @@ for (auto m : matcher.match(a.descriptors, b.descriptors)) {
 `BFMatcher` 仅支持等宽 U8C1 描述子的汉明距离，默认单向匹配。同距优先选择较小行号。
 开启交叉验证时仅保留互为最近邻的点。关闭交叉验证后可用 `knnMatch(query, train, 2)`
 获取每行最多两个近邻，使用距离比筛选前先检查该行是否有两个结果。
+
+## 棋盘格相机标定
+
+[打印棋盘](data/chessboard_9x6.svg) 为 A4 横向，10×7 个方格，对应 9×6 个内角点。
+以实际大小打印，贴到平整的硬板上。用尺量连续几格的总宽再除以格数，确认实际边长。
+示例第三个参数是边长（毫米），打印缩放后应改用实测值。
+
+```bash
+cmake --build build --target sample_calibrate
+./build/sample_calibrate 9 6 25
+```
+
+Linux 实时模式需要 V4L2 和 SDL2。保持棋盘完整可见，绿色圆圈应落在内角点上。
+空格采纳当前角点，U 撤销，C 计算并退出，Q 或 Esc 取消。程序只保留角点，不保存摄像头图像。
+至少需要三幅不同倾角的棋盘，建议采集 10–20 幅，覆盖画面中心和四周，包含水平、竖直两个方向的倾斜。
+一组照片应保持焦距、对焦和分辨率一致。也可以直接读取同尺寸照片。
+
+```bash
+./build/sample_calibrate 9 6 25 photos/*.pgm
+```
+
+```cpp
+std::vector<std::vector<mycv::Point2f>> views;
+for (const auto &image : images) {
+    std::vector<mycv::Point2f> corners;
+    if (mycv::findChessboardCorners(image, {9, 6}, corners))
+        views.push_back(corners);
+}
+mycv::CalibrationResult result;
+if (mycv::calibrateCamera(views, imageSize, {9, 6}, 25, result)) {
+    auto corrected = mycv::undistort(images.front(), result.camera);
+}
+```
+
+- `cornerSubPix` 在灰度图上迭代优化初始点，窗口参数为半宽和半高。棋盘检测接受 U8C1 或 U8C3，按行输出优化后的完整角点。每轴至少 3 个内角点，最多 4096 点。遮挡、强透视、方格过小或背景纹理复杂时可能漏检。
+- `calibrateCamera` 采用零倾斜针孔模型，用张正友法初始化内参，逐视图求解位姿，最后通过阻尼最小二乘联合优化内参、五个畸变系数和全部位姿。结果包含 camera、每幅图对应的 rvecs 和 tvecs、像素重投影 RMS。退化或求解失败时返回 false，保留原结果。
+- RMS 衡量已采集点的拟合误差。画面边缘覆盖不足时，即使 RMS 很低，高阶径向畸变系数也可能不准。建议用未参与标定的照片检查去畸变后的直线和边缘。
 
 ## 相机模型与位姿估计
 

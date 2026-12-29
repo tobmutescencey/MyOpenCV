@@ -23,4 +23,17 @@ void undistort(const Mat &src, Mat &dst, const CameraModel &camera);
 // 平面至少 4 对点，非平面至少 6 对点。失败返回 false 并保留输出。
 bool solvePnP(const std::vector<Point3f> &objectPoints, const std::vector<Point2f> &imagePoints,
               const CameraModel &camera, Vec3d &rvec, Vec3d &tvec);
+
+// pattern 为每行、每列的内角点数。完整棋盘按行输出亚像素角点。
+bool findChessboardCorners(const Mat &image, Size pattern, std::vector<Point2f> &corners);
+
+struct CalibrationResult {
+    CameraModel camera{};
+    std::vector<Vec3d> rvecs, tvecs;
+    double rms = 0; // 每个角点的均方根重投影误差，单位为像素
+};
+
+// 张正友平面标定。至少三幅不同倾角的完整棋盘，squareSize 决定平移向量单位。
+bool calibrateCamera(const std::vector<std::vector<Point2f>> &views, Size imageSize,
+                     Size pattern, double squareSize, CalibrationResult &result);
 } // namespace mycv

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <title>MyOpenCV calibration board, 9 by 6 inner corners, 25 mm squares</title>
+  <defs>
+    <pattern id="tiles" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="25" height="25"/>
+      <rect x="25" y="25" width="25" height="25"/>
+    </pattern>
+  </defs>
+  <rect width="297" height="210" fill="white"/>
+  <g transform="translate(23.5 17.5)">
+    <rect width="250" height="175" fill="url(#tiles)"/>
+  </g>
+</svg>

@@ -1,7 +1,52 @@
 #include "compare_utils.hpp"
 #include <opencv2/calib3d.hpp>
 
+static void compareCalibration() {
+    std::vector<std::vector<cv::Point3f>> objects;
+    std::vector<std::vector<cv::Point2f>> pixels;
+    std::vector<std::vector<mycv::Point2f>> views;
+    cv::Matx33d k(640, 0, 312, 0, 654, 245, 0, 0, 1);
+    cv::Vec<double, 5> dist(-.09, .03, -.001, .001, .004);
+    for (int i = 0; i < 12; ++i) {
+        objects.emplace_back();
+        for (int y = 0; y < 6; ++y)
+            for (int x = 0; x < 9; ++x) objects.back().emplace_back(x, y, 0);
+        pixels.emplace_back();
+        cv::projectPoints(objects.back(), cv::Vec3d(.45*std::cos(i), .4*std::sin(i), .1),
+                          cv::Vec3d(-4+std::sin(i), -2.5, 15+std::cos(i)), k, dist, pixels.back());
+        views.emplace_back();
+        for (auto &p : pixels.back()) {
+            p.x += .12f * std::sin(p.y);
+            p.y += .12f * std::cos(p.x);
+            views.back().push_back({p.x, p.y});
+        }
+    }
+    cv::Mat intrinsic, coeffs;
+    std::vector<cv::Mat> rotations, translations;
+    double rms = cv::calibrateCamera(objects, pixels, {640,480}, intrinsic, coeffs,
+                                     rotations, translations);
+    mycv::CalibrationResult result;
+    CHECK(mycv::calibrateCamera(views, {640,480}, {9,6}, 1, result));
+    auto c = result.camera;
+    CHECK(std::abs(result.rms - rms) < 1e-5);
+    CHECK(std::abs(c.fx - intrinsic.at<double>(0,0)) < .01);
+    CHECK(std::abs(c.fy - intrinsic.at<double>(1,1)) < .01);
+    CHECK(std::abs(c.cx - intrinsic.at<double>(0,2)) < .01);
+    CHECK(std::abs(c.cy - intrinsic.at<double>(1,2)) < .01);
+    double d[] = {c.k1, c.k2, c.p1, c.p2, c.k3};
+    for (int i = 0; i < 5; ++i) CHECK(std::abs(d[i] - coeffs.at<double>(i)) < .001);
+
+    auto gray = mycv::cvtColor(makeRandomBGR(100, 140, 21), mycv::COLOR_BGR2GRAY);
+    std::vector<mycv::Point2f> mine{{35,40}, {75,48}, {60,30}};
+    std::vector<cv::Point2f> ref{{35,40}, {75,48}, {60,30}};
+    mycv::cornerSubPix(gray, mine);
+    cv::cornerSubPix(cvView(gray), ref, {5,5}, {-1,-1}, {3,30,.001});
+    for (int i = 0; i < 3; ++i)
+        CHECK(std::hypot(mine[i].x - ref[i].x, mine[i].y - ref[i].y) < .01);
+}
+
 int main() {
+    compareCalibration();
     const mycv::CameraModel c{175, 181, 80, 60, -.11, .035, .002, -.001, .006};
     cv::Matx33d k(c.fx, 0, c.cx, 0, c.fy, c.cy, 0, 0, 1);
     cv::Vec<double, 5> d(c.k1, c.k2, c.p1, c.p2, c.k3);

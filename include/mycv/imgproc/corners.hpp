@@ -22,4 +22,8 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int maxCorners, double 
 
 // FAST-9：半径 3 的圆周上连续 9 点与中心的亮度差同号且绝对值严格超过阈值。
 std::vector<Point2f> fast(const Mat &src, int threshold, bool nonmaxSuppression = true);
+
+// 迭代求解局部梯度约束，window 为半窗口大小。平坦区域保留初始位置。
+void cornerSubPix(const Mat &gray, std::vector<Point2f> &corners, Size window = {5, 5},
+                  int maxIterations = 30, double epsilon = 0.001);
 } // namespace mycv

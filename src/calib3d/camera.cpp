@@ -266,10 +266,22 @@ double evaluate(const World &world, const Pixels &pixels, const CameraModel &cam
             double dy = (k ? camera.fy * yy : camera.fx * xy) / z;
             Vec3d gradient{dx, dy, -x * dx - y * dy};
             auto angle = cross(p, gradient);
-            double j[] = {angle[0], angle[1], angle[2], gradient[0], gradient[1], gradient[2]};
-            for (int a = 0; a < 6; ++a) {
+            double j[15] = {angle[0], angle[1], angle[2], gradient[0], gradient[1], gradient[2]};
+            // 标定时在六个外参后追加 fx, fy, cx, cy, k1, k2, p1, p2, k3。
+            if (normal->rows == 15) {
+                double f = k ? camera.fy : camera.fx;
+                double r2 = x * x + y * y;
+                j[6 + k] = (k ? uv.y - camera.cy : uv.x - camera.cx) / f;
+                j[8 + k] = 1;
+                j[10] = f * (k ? y : x) * r2;
+                j[11] = j[10] * r2;
+                j[12] = f * (k ? r2 + 2 * y * y : 2 * x * y);
+                j[13] = f * (k ? 2 * x * y : r2 + 2 * x * x);
+                j[14] = j[11] * r2;
+            }
+            for (int a = 0; a < normal->rows; ++a) {
                 rhs->at<double>(a, 0) += j[a] * residual[k];
-                for (int b = 0; b < 6; ++b) normal->at<double>(a, b) += j[a] * j[b];
+                for (int b = 0; b < normal->cols; ++b) normal->at<double>(a, b) += j[a] * j[b];
             }
         }
     }
@@ -363,6 +375,157 @@ bool solvePnP(const std::vector<Point3f> &objects, const Pixels &pixels, const C
     auto offset = rotate(pose.r, center);
     rvec = rotationVector(pose.r);
     for (int j = 0; j < 3; ++j) tvec[j] = scale * pose.t[j] - offset[j];
+    return true;
+}
+
+namespace {
+using Views = std::vector<Pixels>;
+
+// 张正友初始化。先把像素平移到图像中心并按长边缩放，再求 B = K^-T K^-1。
+// 零倾斜时 B01=0，未知量为 B00、B11、B02、B12、B22。
+bool initialCamera(const Views &views, Size size, const Pixels &plane, CameraModel &camera) {
+    double scale = std::max(size.width, size.height);
+    double ox = (size.width - 1) * .5, oy = (size.height - 1) * .5;
+    Mat constraints(int(views.size()) * 2, 5, F64C1);
+    for (int i = 0; i < int(views.size()); ++i) {
+        Pixels normalized;
+        for (auto p : views[i])
+            normalized.push_back({float((p.x - ox) / scale), float((p.y - oy) / scale)});
+        Mat h = findHomography(plane, normalized);
+        if (h.empty()) return false;
+        auto coefficients = [&](int a, int b) {
+            auto x = h.ptr<double>(0), y = h.ptr<double>(1), z = h.ptr<double>(2);
+            return Vec<double, 5>{x[a] * x[b], y[a] * y[b], x[a] * z[b] + z[a] * x[b],
+                                  y[a] * z[b] + z[a] * y[b], z[a] * z[b]};
+        };
+        auto ab = coefficients(0, 1), aa = coefficients(0, 0), bb = coefficients(1, 1);
+        // 旋转矩阵的前两列互相正交且长度相等。
+        for (int j = 0; j < 5; ++j) {
+            constraints.at<double>(2 * i, j) = ab[j];
+            constraints.at<double>(2 * i + 1, j) = aa[j] - bb[j];
+        }
+    }
+    Mat w, u, vt;
+    svd(constraints, w, u, vt);
+    if (w.at<double>(3, 0) < 1e-5 * w.at<double>(0, 0)) return false;
+    auto b = vt.ptr<double>(4);
+    if (b[0] * b[1] <= 0) return false;
+    double cx = -b[2] / b[0], cy = -b[3] / b[1];
+    double d = b[4] + b[2] * cx + b[3] * cy;
+    if (d / b[0] <= 0) return false;
+    camera = {scale * std::sqrt(d / b[0]), scale * std::sqrt(d / b[1]),
+              ox + scale * cx, oy + scale * cy};
+    return true;
+}
+
+struct ViewStep {
+    Mat offset, coupling;
+};
+
+// 对每幅图的 6×6 外参块做消元，所有视图只共用一个 9×9 内参方程。
+bool calibrationStep(const Views &views, const World &world, const CameraModel &camera,
+                     const std::vector<Pose> &poses, double lambda, CameraModel &trial,
+                     std::vector<Pose> &next) {
+    Mat system = Mat::zeros(9, 9, F64C1), target = Mat::zeros(9, 1, F64C1);
+    std::vector<ViewStep> steps;
+    for (size_t i = 0; i < views.size(); ++i) {
+        Mat h = Mat::zeros(15, 15, F64C1), g = Mat::zeros(15, 1, F64C1);
+        if (!std::isfinite(evaluate(world, views[i], camera, poses[i], &h, &g))) return false;
+        for (int j = 0; j < 15; ++j) h.at<double>(j, j) *= 1 + lambda;
+        Mat a = h.roi({0, 0, 6, 6}), b = h.roi({6, 0, 9, 6}), inv;
+        if (!invert(a, inv)) return false;
+        Mat offset = inv * g.rowRange(0, 6), coupling = inv * b;
+        steps.push_back({offset, coupling});
+        Mat correction = b.t() * coupling, shift = b.t() * offset;
+        for (int j = 0; j < 9; ++j) {
+            target.at<double>(j, 0) += g.at<double>(j + 6, 0) - shift.at<double>(j, 0);
+            for (int k = 0; k < 9; ++k)
+                system.at<double>(j, k) += h.at<double>(j + 6, k + 6) - correction.at<double>(j, k);
+        }
+    }
+    Mat delta;
+    if (!solve(system, target, delta)) return false;
+    auto d = delta.ptr<double>(0);
+    trial = {camera.fx + d[0], camera.fy + d[1], camera.cx + d[2], camera.cy + d[3],
+             camera.k1 + d[4], camera.k2 + d[5], camera.p1 + d[6], camera.p2 + d[7], camera.k3 + d[8]};
+    for (size_t i = 0; i < steps.size(); ++i) {
+        Mat correction = steps[i].coupling * delta;
+        double step[6];
+        for (int j = 0; j < 6; ++j)
+            step[j] = steps[i].offset.at<double>(j, 0) - correction.at<double>(j, 0);
+        next.push_back(increment(poses[i], step));
+    }
+    return true;
+}
+} // namespace
+
+bool calibrateCamera(const Views &views, Size imageSize, Size pattern, double squareSize,
+                     CalibrationResult &result) {
+    MYCV_ASSERT(imageSize.width > 0 && imageSize.height > 0);
+    MYCV_ASSERT(pattern.width >= 3 && pattern.height >= 3 && squareSize > 0 && std::isfinite(squareSize));
+    MYCV_ASSERT(views.size() <= INT32_MAX / 2);
+    if (views.size() < 3) return false;
+    for (const auto &view : views) {
+        MYCV_ASSERT(view.size() == size_t(pattern.width) * pattern.height);
+        for (auto p : view) MYCV_ASSERT(std::isfinite(p.x) && std::isfinite(p.y));
+    }
+    Pixels plane;
+    World world;
+    std::vector<Point3f> objects;
+    for (int y = 0; y < pattern.height; ++y)
+        for (int x = 0; x < pattern.width; ++x) {
+            plane.push_back({float(x), float(y)});
+            world.emplace_back(x, y, 0);
+            objects.push_back({float(x), float(y), 0});
+        }
+    CalibrationResult fit;
+    auto &camera = fit.camera;
+    std::vector<Pose> poses;
+    try {
+        if (!initialCamera(views, imageSize, plane, camera)) return false;
+        for (const auto &view : views) {
+            Vec3d r, t;
+            if (!solvePnP(objects, view, camera, r, t)) return false;
+            poses.push_back({rodrigues(r), t});
+        }
+        auto cost = [&](const CameraModel &c, const std::vector<Pose> &p) {
+            double sum = 0;
+            for (size_t i = 0; i < views.size(); ++i) sum += evaluate(world, views[i], c, p[i]);
+            return sum;
+        };
+        double error = cost(camera, poses), lambda = 1e-3;
+        if (!std::isfinite(error)) return false;
+        for (int iter = 0; iter < 80; ++iter) {
+            CameraModel trial;
+            std::vector<Pose> next;
+            if (!calibrationStep(views, world, camera, poses, lambda, trial, next)) return false;
+            double updated = cost(trial, next);
+            if (trial.fx > 0 && trial.fy > 0 && updated < error) {
+                double reduction = error - updated;
+                camera = trial;
+                poses = std::move(next);
+                error = updated;
+                if (reduction < 1e-12 * (1 + error)) break;
+                lambda = std::max(1e-12, lambda * .25);
+            } else {
+                lambda *= 10;
+                if (lambda > 1e10) break;
+            }
+        }
+        validate(camera);
+        fit.rms = std::sqrt(error / views.size() / world.size());
+        for (auto &pose : poses) {
+            fit.rvecs.push_back(rotationVector(pose.r));
+            for (double &v : pose.t.val) {
+                v *= squareSize;
+                if (!std::isfinite(v)) return false;
+            }
+            fit.tvecs.push_back(pose.t);
+        }
+    } catch (const std::runtime_error &) {
+        return false;
+    }
+    result = std::move(fit);
     return true;
 }
 } // namespace mycv
