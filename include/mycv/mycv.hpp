@@ -7,6 +7,7 @@
 #include <mycv/core/mathfuncs.hpp>
 #include <mycv/core/matrix_ops.hpp>
 #include <mycv/core/stat.hpp>
+#include <mycv/calib3d/camera.hpp>
 #include <mycv/features2d/features2d.hpp>
 
 #include <mycv/imgproc/color.hpp>

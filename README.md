@@ -29,6 +29,7 @@ MyOpenCV/
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── highgui/
 |   |   └──highgui.hpp           SDL2 窗口与键盘事件
+│   ├── calib3d/camera.hpp       相机模型、去畸变和位姿接口
 │   ├── features2d/
 |   |   └──features2d.hpp        二进制特征与匹配
 │   ├── imgproc/
@@ -60,6 +61,7 @@ MyOpenCV/
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
 │   ├── highgui/highgui.cpp      SDL2 窗口与键盘事件
+│   ├── calib3d/camera.cpp       投影、逆畸变和 PnP 求解
 │   ├── features2d/              BRIEF、ORB 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
@@ -103,6 +105,7 @@ MyOpenCV/
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
+│   ├── test_camera.cpp          投影与位姿恢复
 │   ├── test_orb.cpp             旋转与尺度匹配
 │   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
 │   ├── test_corners.cpp         角点检测与筛选
@@ -113,6 +116,7 @@ MyOpenCV/
 │   └── bench.cpp                可选性能基准
 ├── samples/
 │   ├── stitch.cpp               命令行拼接两张图
+│   ├── pose.cpp                 模拟立方体位姿估计
 │   ├── preview.cpp              实时摄像头预览
 │   ├── capture.cpp              采集并保存单帧
 │   ├── hello.cpp
@@ -149,6 +153,7 @@ MyOpenCV/
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 相机几何 | `rodrigues`、`projectPoints`、`undistortPoints`、`initUndistortMap`、`undistort`、`solvePnP` | 已知内参的针孔相机 |
 | 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
@@ -431,6 +436,33 @@ for (auto m : matcher.match(a.descriptors, b.descriptors)) {
 `BFMatcher` 仅支持等宽 U8C1 描述子的汉明距离，默认单向匹配。同距优先选择较小行号。
 开启交叉验证时仅保留互为最近邻的点。关闭交叉验证后可用 `knnMatch(query, train, 2)`
 获取每行最多两个近邻，使用距离比筛选前先检查该行是否有两个结果。
+
+## 相机模型与位姿估计
+
+运行模拟示例，观察三维点投影、带噪声的位姿恢复和重投影均方根误差。
+
+```bash
+cmake --build build --target sample_pose
+./build/sample_pose
+```
+
+`CameraModel` 参数顺序为 `fx, fy, cx, cy, k1, k2, p1, p2, k3`。
+焦距和主点以像素为单位，倾斜系数为零。三个径向系数 k1、k2、k3 和两个切向系数 p1、p2 默认均为零。
+示例参数为模拟值，实际使用需提供对应设备和分辨率的标定参数。
+
+```cpp
+mycv::CameraModel camera{610, 615, 320, 240, -.1, .025, .001, -.002, 0};
+mycv::Vec3d r, t;
+// object 是 Point3f 列表，image 是同序的原始像素 Point2f 列表。
+if (mycv::solvePnP(object, image, camera, r, t)) {
+    auto rotation = mycv::rodrigues(r);
+    auto projected = mycv::projectPoints(object, r, t, camera);
+}
+```
+
+- 世界点到相机坐标的变换为 Xc = R Xw + t。旋转向量长度是弧度，平移与三维点使用同一单位。投影时深度不能为零。
+- 平面至少 4 对点，以单应矩阵初始化；非平面至少 6 对点，以 DLT 初始化。两者均用阻尼最小二乘优化像素重投影误差。点数不足、退化或求解失败返回 false，保留输出。当前无离群点剔除，使用前应核对点的对应关系。
+- `undistortPoints` 用牛顿法返回归一化坐标，不能直接当成原始像素输入上述示例。`undistort` 支持 U8C1、U8C3，保持原尺寸与内参。处理视频时可先调用 `initUndistortMap(camera, size, mapX, mapY)`，然后逐帧复用 `remap`。
 
 ## ORB 多尺度特征
 

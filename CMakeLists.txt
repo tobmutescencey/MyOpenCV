@@ -26,6 +26,8 @@ add_library(mycv STATIC
   src/core/gemm.cpp
   src/core/linalg.cpp
 
+  src/calib3d/camera.cpp
+
   src/features2d/brief.cpp
   src/features2d/orb.cpp
   src/features2d/matcher.cpp
@@ -91,3 +93,6 @@ endif()
 
 add_executable(sample_stitch EXCLUDE_FROM_ALL samples/stitch.cpp)
 target_link_libraries(sample_stitch PRIVATE mycv)
+
+add_executable(sample_pose EXCLUDE_FROM_ALL samples/pose.cpp)
+target_link_libraries(sample_pose PRIVATE mycv)

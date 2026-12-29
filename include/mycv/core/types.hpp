@@ -69,6 +69,9 @@ struct Scalar {
     double v[4] = {0.0, 0.0, 0.0, 0.0};
 };
 
+struct Point3f {
+    float x = 0, y = 0, z = 0;
+};
 struct Point2f {
     float x = 0, y = 0;
 };
