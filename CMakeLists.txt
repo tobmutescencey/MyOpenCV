@@ -34,6 +34,7 @@ add_library(mycv STATIC
   src/imgproc/filter.cpp
   src/imgproc/morph.cpp
   src/imgproc/edge.cpp
+  src/imgproc/corners.cpp
   src/imgproc/contours.cpp
   src/imgproc/draw.cpp
 

@@ -36,6 +36,7 @@ MyOpenCV/
 │   │   ├── morph.hpp            结构元素、腐蚀与膨胀
 │   │   ├── draw.hpp             直线、矩形、圆与椭圆
 │   │   ├── contours.hpp         外轮廓、凸包与最小面积矩形
+│   │   ├── corners.hpp          角点响应与检测
 │   │   └── edge.hpp             Canny 边缘检测
 │   └── io/
 │       ├── image.hpp            PGM/PPM 与可选 JPEG 读写
@@ -65,6 +66,7 @@ MyOpenCV/
 │   │   ├── morph.cpp
 │   │   ├── draw.cpp
 │   │   ├── contours.cpp
+│   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp
 │   └── io/
 │       ├── image.cpp
@@ -92,7 +94,9 @@ MyOpenCV/
 │   │   ├── morphology.cpp       形态学
 │   │   ├── draw.cpp             绘图
 │   │   ├── contours.cpp         轮廓与几何拟合
+│   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
+│   ├── test_corners.cpp         角点检测与筛选
 │   ├── test_warp.cpp            几何变换与边界测试
 │   ├── test_highgui.cpp         模拟窗口与事件
 │   └── bench.cpp                可选性能基准
@@ -131,6 +135,7 @@ MyOpenCV/
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
 
 **视频采集**　Linux V4L2 摄像头已支持，视频文件读取待实现。
@@ -374,6 +379,20 @@ void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
 - `sobel`、`scharr`、`laplacian` 和 `convolve2D` 在旧参数后追加输出深度与边界模式，默认保持 8U。边界按 ROI 自身计算，支持 `BORDER_REFLECT_101` 和 `BORDER_REPLICATE`。
 - 均值、高斯和分离滤波按核高度缓存水平结果。Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
 
+## 角点检测
+
+```cpp
+auto gray = mycv::cvtColor(frame, mycv::COLOR_BGR2GRAY);
+auto points = mycv::goodFeaturesToTrack(gray, 200, 0.01, 10);
+for (auto p : points)
+    mycv::circle(frame, {int(p.x), int(p.y)}, 3, {0, 255, 0});
+```
+
+- `cornerHarris(gray, 3, 3, 0.04)` 和 `cornerMinEigenVal(gray, 3)` 输出 F32C1 响应图。仅支持 3×3 Sobel，统计窗口边长 1–255，边界支持 REFLECT_101 和 REPLICATE。
+- `goodFeaturesToTrack` 默认使用 Shi-Tomasi。上例保留超过最强响应 1% 的局部极大值，按响应降序选取最多 200 点，间距至少 10 像素。数量设为 0 表示不限，可传入同尺寸 U8C1 掩码，或将 useHarrisDetector 设为 true。
+- `fast(gray, 30)` 使用半径 3 的 16 点圆周，连续 9 点比中心亮或暗超过 30 即为候选。阈值范围 0–255，默认开启非极大值抑制。
+- 两个检测接口返回 `std::vector<Point2f>`，只检测当前帧，不维护跨帧对应关系。
+
 ## HighGUI 实时预览
 
 安装 SDL2 开发包后重新配置。Linux 下可运行以下示例，按 Q、Esc 或关闭窗口退出。末尾加帧数（例如 `./build/sample_preview 60`）可自动结束。
@@ -383,6 +402,9 @@ cmake -S . -B build
 cmake --build build --target sample_preview
 ./build/sample_preview
 ```
+
+按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9。绿色圆圈标出角点。
+也可以用 `./build/sample_preview 0 1` 直接进入 Shi-Tomasi 模式，第一个参数 0 表示不限帧数。
 
 在主线程调用以下接口。显示循环中每帧调用一次 `waitKey` 处理事件。
 

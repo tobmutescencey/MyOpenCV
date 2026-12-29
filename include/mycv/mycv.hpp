@@ -9,6 +9,7 @@
 #include <mycv/core/stat.hpp>
 
 #include <mycv/imgproc/color.hpp>
+#include <mycv/imgproc/corners.hpp>
 #include <mycv/imgproc/contours.hpp>
 #include <mycv/imgproc/draw.hpp>
 #include <mycv/imgproc/edge.hpp>
