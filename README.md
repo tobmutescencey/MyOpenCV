@@ -48,7 +48,7 @@ MyOpenCV/
 │   │   └── edge.hpp             Canny 边缘检测
 │   └── io/
 │       ├── image.hpp            PGM/PPM 与可选 JPEG 读写
-│       └── video.hpp            VideoCapture 摄像头接口
+│       └── video.hpp            摄像头与视频文件读写
 ├── src/
 │   ├── core/
 │   │   ├── mat.cpp              Mat 生命周期与视图管理
@@ -88,6 +88,7 @@ MyOpenCV/
 │   │   └── edge.cpp
 │   └── io/
 │       ├── image.cpp
+│       ├── video_file.cpp       FFmpeg 文件解码、定位与编码
 │       └── video.cpp            Linux V4L2 采集
 ├── tests/
 │   ├── CMakeLists.txt           单元测试、可选对拍与基准配置
@@ -116,6 +117,7 @@ MyOpenCV/
 │   │   └── edge.cpp             Canny
 │   ├── test_calibration.cpp     棋盘检测与标定回归
 │   ├── test_stabilizer.cpp      抖动抑制、匀速平移与切换场景
+│   ├── test_video_file.cpp      文件往返、帧序和跳转
 │   ├── test_tracking.cpp        位移、连续跟踪与异常输入
 │   ├── test_pose_ransac.cpp     含离群点的位姿与坐标轴绘制
 │   ├── test_camera.cpp          投影与位姿恢复
@@ -130,6 +132,7 @@ MyOpenCV/
 ├── samples/
 │   ├── stitch.cpp               命令行拼接两张图
 │   ├── calibrate.cpp            摄像头和照片标定示例
+│   ├── video.cpp                播放、转码及离线防抖
 │   ├── pose_ransac.cpp          模拟动态位姿及误匹配筛选
 │   ├── pose.cpp                 模拟立方体位姿估计
 │   ├── preview.cpp              实时摄像头预览
@@ -177,7 +180,7 @@ MyOpenCV/
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
 
-**视频采集**　Linux V4L2 摄像头已支持，视频文件读取待实现。
+**视频输入输出**　支持 Linux V4L2 摄像头和可选的 FFmpeg 本地视频文件读写。
 
 依赖单向向下，不反向：
 
@@ -682,6 +685,46 @@ cmake --build build --target sample_preview
 
 未检测到 SDL2 时仍可构建库，此时不构建预览示例，调用 `imshow` 会抛出 `std::runtime_error`。
 
+## 本地视频文件读写
+
+通过 pkg-config 检测 libavformat、libavcodec（主版本至少 59）、libavutil 和 libswscale。
+需要开发库，无需安装 ffmpeg 命令行程序。缺少依赖或配置 `-DMYCV_FFMPEG=OFF` 时，
+文件读写的 `open` 返回 false，原有 V4L2 摄像头接口仍可使用。
+
+```bash
+cmake -S . -B build -DMYCV_FFMPEG=ON
+cmake --build build --target sample_video
+./build/sample_video input.mp4
+./build/sample_video input.mp4 output.avi
+./build/sample_video input.mp4 stable.mp4 --stabilize
+```
+
+只有播放需要 SDL2。播放时按空格暂停或继续，A/D 后退或前进约一秒，Q 或 Esc 退出。
+导出示例拒绝覆盖已有文件。直接调用 `VideoWriter::open` 会覆盖同名文件，请与输入路径分开。
+
+```cpp
+mycv::VideoCapture cap("input.mp4");
+if (!cap.isOpened() || cap.fps() <= 0) return 1;
+mycv::VideoWriter out("result.mkv", cap.fps(), {cap.width(), cap.height()});
+if (!out.isOpened()) return 1;
+mycv::Mat frame;
+while (cap.read(frame)) {
+    if (!out.write(frame)) return 1;
+}
+if (!out.release() || !cap.eof()) return 1;
+```
+
+- `read` 按显示顺序输出独立的 U8C3 BGR 帧。失败时清空输出，`eof()` 区分正常读完和解码失败。文件解码格式取决于本机 FFmpeg。
+- `width()`、`height()` 返回输出尺寸，`fps()` 返回平均或推测帧率。未知帧率返回 0。`frameCount()` 优先使用容器记录的帧数，未知时返回 0，读到 EOF 后更新为实际帧数。
+- `position()` 返回下一帧序号，从 0 开始。`seekFrame(i)` 成功后下次读取第 i 帧，失败时保留原位置。为准确处理变帧率和延迟帧，当前从头解码到目标帧，长视频远距离定位较慢。
+- 输出为恒定帧率、单视频轨，不复制音频、字幕或原始时间戳。按平均帧率导出变帧率视频时，局部播放速度可能变化。支持 U8C1 和 U8C3（包括非连续 ROI），每帧须与打开时指定的尺寸相同。显式检查 `release()` 返回值以发现延迟写入错误。
+
+| 输出扩展名 | 编码 | 说明 |
+|---|---|---|
+| .mp4 | MPEG-4 Part 2 | 有损，YUV 4:2:0，宽高均须为偶数 |
+| .avi | MJPEG | 有损，各帧独立压缩 |
+| .mkv | FFV1 | 无损，适合保存像素级处理结果 |
+
 ## 摄像头采集
 
 Linux 下使用单平面 V4L2 Streaming 设备，优先选择 YUYV（BT.601 有限范围），
@@ -1060,4 +1103,4 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 
 ## 计划（2027）
 
-视频文件读取、VideoWriter
+视频音轨保留与长视频快速定位

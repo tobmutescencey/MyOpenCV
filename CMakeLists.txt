@@ -53,6 +53,7 @@ add_library(mycv STATIC
   # IO
   src/io/image.cpp
   src/io/video.cpp
+  src/io/video_file.cpp
   src/highgui/highgui.cpp
 )
 target_include_directories(mycv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -65,6 +66,21 @@ if(JPEG_FOUND)
   target_compile_definitions(mycv PRIVATE MYCV_HAVE_JPEG=1)
 else()
   message(STATUS "JPEG: 没找到 libjpeg")
+endif()
+
+option(MYCV_FFMPEG "Enable local video file I/O when FFmpeg is available" ON)
+if(MYCV_FFMPEG)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat>=59 libavcodec>=59 libavutil libswscale)
+  endif()
+  if(TARGET PkgConfig::FFMPEG)
+    target_link_libraries(mycv PRIVATE PkgConfig::FFMPEG)
+    target_compile_definitions(mycv PRIVATE MYCV_HAVE_FFMPEG=1)
+    message(STATUS "FFmpeg: enabled video file I/O")
+  else()
+    message(STATUS "FFmpeg development libraries unavailable, disabling video file I/O")
+  endif()
 endif()
 
 find_package(SDL2 QUIET CONFIG)
@@ -106,3 +122,8 @@ target_link_libraries(sample_calibrate PRIVATE mycv)
 
 add_executable(sample_pose_ransac EXCLUDE_FROM_ALL samples/pose_ransac.cpp)
 target_link_libraries(sample_pose_ransac PRIVATE mycv)
+
+if(TARGET PkgConfig::FFMPEG)
+  add_executable(sample_video EXCLUDE_FROM_ALL samples/video.cpp)
+  target_link_libraries(sample_video PRIVATE mycv)
+endif()

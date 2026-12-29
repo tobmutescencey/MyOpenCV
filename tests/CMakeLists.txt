@@ -68,3 +68,8 @@ mycv_test(test_calibration test_calibration.cpp)
 mycv_test(test_pose_ransac test_pose_ransac.cpp)
 mycv_test(test_tracking test_tracking.cpp)
 mycv_test(test_stabilizer test_stabilizer.cpp)
+
+mycv_test(test_video_file test_video_file.cpp)
+if(TARGET PkgConfig::FFMPEG)
+  target_compile_definitions(test_video_file PRIVATE MYCV_HAVE_FFMPEG=1)
+endif()
