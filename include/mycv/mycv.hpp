@@ -18,3 +18,4 @@
 #include <mycv/imgproc/thresh.hpp>
 
 #include <mycv/io/image.hpp>
+#include <mycv/io/video.hpp>

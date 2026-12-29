@@ -40,7 +40,7 @@ MyOpenCV/
 │   │   └── edge.hpp             Canny 边缘检测
 │   └── io/
 │       ├── image.hpp            PGM/PPM 与可选 JPEG 读写
-│       └── video.hpp            空文件，待实现
+│       └── video.hpp            VideoCapture 摄像头接口
 ├── src/
 │   ├── core/
 │   │   ├── mat.cpp              Mat 生命周期与视图管理
@@ -67,7 +67,7 @@ MyOpenCV/
 │   │   └── edge.cpp
 │   └── io/
 │       ├── image.cpp
-│       └── video.cpp            空文件，待实现
+│       └── video.cpp            Linux V4L2 采集
 ├── tests/
 │   ├── CMakeLists.txt           单元测试、可选对拍与基准配置
 │   ├── test_utils.hpp           公共断言、异常检查与随机图像
@@ -127,7 +127,7 @@ MyOpenCV/
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
 
-**待实现**　视频采集与读取（`VideoCapture`）。
+**视频采集**　Linux V4L2 摄像头已支持，视频文件读取待实现。
 
 依赖单向向下，不反向：
 
@@ -367,6 +367,32 @@ void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
 - `filter2D` 和 `sepFilter2D` 接受 8U 图像、F32C1 核。分离核可以用行或列向量。输出深度支持 8U、16S、32F、64F，传 -1 保持输入深度。
 - `sobel`、`scharr`、`laplacian` 和 `convolve2D` 在旧参数后追加输出深度与边界模式，默认保持 8U。边界按 ROI 自身计算，支持 `BORDER_REFLECT_101` 和 `BORDER_REPLICATE`。
 - 均值、高斯和分离滤波按核高度缓存水平结果。Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
+
+## 摄像头采集
+
+Linux 下使用单平面 V4L2 Streaming 设备，优先选择 YUYV（BT.601 有限范围），
+启用 libjpeg 时可回退到 MJPEG。其他平台上 `open` 返回 false。
+
+```cpp
+mycv::VideoCapture cap(0, 640, 480, 30);
+mycv::Mat frame;
+while (cap.read(frame)) {
+    // frame 是独立的 U8C3 BGR 图像，可在下一次读取后继续使用。
+}
+```
+
+`open(index, width, height, fps)` 会先关闭旧设备。默认请求 640×480，
+fps 默认 0，沿用驱动设置。用 `isOpened()` 检查打开结果，
+用 `width()`、`height()`、`fps()` 获取协商值（未知帧率为 0）。
+等待约 2 秒超时、坏帧或设备错误时，`read` 清空输出并返回 false。
+`release()` 或析构时停止采集。
+
+在已配置的构建目录中编译示例，读取 /dev/video0 的 30 帧并将最后一帧保存到当前目录的 capture.ppm（覆盖同名文件）。
+
+```bash
+cmake --build build --target sample_capture
+./build/sample_capture
+```
 
 ## 编译与测试
 
@@ -697,4 +723,4 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 
 ## 计划（2027）
 
-VideoCapture
+视频文件读取、VideoWriter

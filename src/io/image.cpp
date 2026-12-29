@@ -1,3 +1,4 @@
+#include "video_internal.hpp"
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -146,7 +147,8 @@ void jpegErrorExit(j_common_ptr cinfo) {
 
 // 让有析构函数的对象和 libjpeg 状态留在调用方，避免 longjmp 跨过析构。
 void decodeJpeg(const std::string &path, std::FILE *fp, jpeg_decompress_struct &cinfo,
-                JpegErrorMgr &jerr, std::vector<uint8_t> &row, Mat &m) {
+                JpegErrorMgr &jerr, std::vector<uint8_t> &row, Mat &m,
+                const uint8_t *data = nullptr, size_t bytes = 0, int width = 0, int height = 0) {
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpegErrorExit;
 
@@ -155,11 +157,14 @@ void decodeJpeg(const std::string &path, std::FILE *fp, jpeg_decompress_struct &
     }
 
     jpeg_create_decompress(&cinfo);
-    jpeg_stdio_src(&cinfo, fp);
+    if (fp) jpeg_stdio_src(&cinfo, fp);
+    else jpeg_mem_src(&cinfo, const_cast<uint8_t *>(data), bytes);
     jpeg_read_header(&cinfo, TRUE);
 
     // 灰度 JPEG 保持单通道，彩色输出 RGB（后面转 BGR）
-    const bool gray = (cinfo.num_components == 1);
+    if (!fp && (int(cinfo.image_width) != width || int(cinfo.image_height) != height))
+        throw std::runtime_error("MJPEG: 帧尺寸不匹配");
+    const bool gray = fp && cinfo.num_components == 1;
     cinfo.out_color_space = gray ? JCS_GRAYSCALE : JCS_RGB;
     jpeg_start_decompress(&cinfo);
 
@@ -278,6 +283,20 @@ bool hasExt(const std::string &path, const char *ext) {
 }
 
 } // namespace
+
+#ifdef MYCV_HAVE_JPEG
+Mat detail::decodeMjpeg(const uint8_t *data, size_t bytes, int width, int height) {
+    JpegErrorMgr jerr{};
+    jpeg_decompress_struct cinfo{};
+    std::unique_ptr<jpeg_decompress_struct, decltype(&jpeg_destroy_decompress)> guard(
+        &cinfo, jpeg_destroy_decompress);
+    std::vector<uint8_t> row;
+    Mat m;
+    decodeJpeg("MJPEG", nullptr, cinfo, jerr, row, m, data, bytes, width, height);
+    if (jerr.pub.num_warnings) throw std::runtime_error("MJPEG: 损坏的帧");
+    return m;
+}
+#endif
 
 Mat imread(const std::string &path) {
     // 先看前两个字节定格式

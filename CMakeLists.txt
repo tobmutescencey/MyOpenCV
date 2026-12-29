@@ -64,3 +64,8 @@ if(MYCV_OPENMP)
     target_link_libraries(mycv PRIVATE OpenMP::OpenMP_CXX)
   endif()
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(sample_capture EXCLUDE_FROM_ALL samples/capture.cpp)
+  target_link_libraries(sample_capture PRIVATE mycv)
+endif()
