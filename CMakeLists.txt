@@ -100,3 +100,6 @@ target_link_libraries(sample_pose PRIVATE mycv)
 
 add_executable(sample_calibrate EXCLUDE_FROM_ALL samples/calibrate.cpp)
 target_link_libraries(sample_calibrate PRIVATE mycv)
+
+add_executable(sample_pose_ransac EXCLUDE_FROM_ALL samples/pose_ransac.cpp)
+target_link_libraries(sample_pose_ransac PRIVATE mycv)

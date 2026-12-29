@@ -39,8 +39,8 @@ int main() {
         if (m.distance != 0) continue;
         auto p = a.points[m.queryIdx], q = c.points[m.trainIdx];
         CHECK(a.octaves[m.queryIdx] == c.octaves[m.trainIdx] + 1);
-        CHECK(std::hypot((q.x + .5) * 256 / 205 - .5 - p.x,
-                         (q.y + .5) * 256 / 205 - .5 - p.y) < .01);
+        CHECK(std::hypot((q.x + .5) * 256 / 205 - .5 - p.x, (q.y + .5) * 256 / 205 - .5 - p.y) <
+              .01);
         ++scaled;
     }
     CHECK(scaled > 50);

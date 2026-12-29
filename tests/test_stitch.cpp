@@ -17,8 +17,7 @@ int main() {
     for (bool reverse : {false, true}) {
         auto result = reverse ? stitch(right, left) : stitch(left, right);
         CHECK(result.rows == 240 && result.cols == 480 && result.type == U8C3);
-        if (result.rows == 240 && result.cols == 480)
-            CHECK(norm(result, original, NORM_INF) == 0);
+        if (result.rows == 240 && result.cols == 480) CHECK(norm(result, original, NORM_INF) == 0);
     }
     auto gray = cvtColor(original, COLOR_BGR2GRAY);
     auto top = gray.roi({0, 0, 480, 180}), bottom = gray.roi({0, 60, 480, 180});

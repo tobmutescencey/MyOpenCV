@@ -1,8 +1,11 @@
-#include <mycv/mycv.hpp>
 #include <cmath>
+#include <mycv/mycv.hpp>
 #include <stdexcept>
 
-#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (0)
+#define CHECK(expr)                                                                                \
+    do {                                                                                           \
+        if (!(expr)) throw std::runtime_error(#expr);                                              \
+    } while (0)
 
 using namespace mycv;
 template <class F> void rejects(F fn) {

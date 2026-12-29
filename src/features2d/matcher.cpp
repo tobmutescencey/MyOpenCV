@@ -1,7 +1,7 @@
 #include "../core/hamming.hpp"
+#include <algorithm>
 #include <mycv/core/check.hpp>
 #include <mycv/features2d/features2d.hpp>
-#include <algorithm>
 #include <utility>
 
 namespace mycv {
@@ -9,7 +9,8 @@ BFMatcher::BFMatcher(int normType, bool crossCheck) : crossCheck_(crossCheck) {
     MYCV_ASSERT(normType == NORM_HAMMING);
 }
 
-std::vector<std::vector<DMatch>> BFMatcher::knnMatch(const Mat &query, const Mat &train, int k) const {
+std::vector<std::vector<DMatch>> BFMatcher::knnMatch(const Mat &query, const Mat &train,
+                                                     int k) const {
     MYCV_ASSERT(k > 0 && (!crossCheck_ || k == 1));
     MYCV_ASSERT(query.empty() || query.type == U8C1);
     MYCV_ASSERT(train.empty() || train.type == U8C1);

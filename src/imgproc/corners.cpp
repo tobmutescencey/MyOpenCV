@@ -1,7 +1,7 @@
 #include "detail.hpp"
+#include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/corners.hpp>
-#include <cmath>
 
 namespace mycv {
 namespace {
@@ -15,8 +15,8 @@ struct Tensor {
     }
 };
 
-void response(const Mat &input, Mat &dst, int block, int ksize, BorderType border,
-              bool harris, double k) {
+void response(const Mat &input, Mat &dst, int block, int ksize, BorderType border, bool harris,
+              double k) {
     MYCV_ASSERT(!input.empty() && input.type == U8C1);
     MYCV_ASSERT(block > 0 && block <= 255 && ksize == 3 && std::isfinite(k));
     MYCV_ASSERT(border == BORDER_REFLECT_101 || border == BORDER_REPLICATE);
@@ -33,7 +33,8 @@ void response(const Mat &input, Mat &dst, int block, int ksize, BorderType borde
             columns[x].add({a * a, a * b, b * b}, sign);
         }
     };
-    for (int i = 0; i < block; ++i) update(i - radius, 1);
+    for (int i = 0; i < block; ++i)
+        update(i - radius, 1);
     const double scale = 1.0 / (4 * 255 * block);
     const double norm = scale * scale;
     for (int y = 0; y < h; ++y) {
@@ -96,7 +97,8 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
                                          const Mat &mask, int block, bool harris, double k) {
     MYCV_ASSERT(limit >= 0 && quality > 0 && std::isfinite(quality));
     MYCV_ASSERT(distance >= 0 && std::isfinite(distance));
-    MYCV_ASSERT(mask.empty() || (mask.type == U8C1 && mask.rows == src.rows && mask.cols == src.cols));
+    MYCV_ASSERT(mask.empty() ||
+                (mask.type == U8C1 && mask.rows == src.rows && mask.cols == src.cols));
     Mat scores;
     response(src, scores, block, 3, BORDER_REFLECT_101, harris, k);
     float best = 0;
@@ -151,8 +153,9 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
 
 std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
     MYCV_ASSERT(!src.empty() && src.type == U8C1 && threshold >= 0 && threshold <= 255);
-    constexpr Point ring[] = {{0,3}, {1,3}, {2,2}, {3,1}, {3,0}, {3,-1}, {2,-2}, {1,-3},
-                              {0,-3}, {-1,-3}, {-2,-2}, {-3,-1}, {-3,0}, {-3,1}, {-2,2}, {-1,3}};
+    constexpr Point ring[] = {{0, 3},  {1, 3},  {2, 2},  {3, 1},   {3, 0},   {3, -1},
+                              {2, -2}, {1, -3}, {0, -3}, {-1, -3}, {-2, -2}, {-3, -1},
+                              {-3, 0}, {-3, 1}, {-2, 2}, {-1, 3}};
     std::vector<Point2f> result;
     if (src.rows < 7 || src.cols < 7) return result;
     Mat scores = Mat::zeros(src.rows, src.cols, U8C1);
@@ -168,8 +171,8 @@ std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
             for (int i = 0; i < 8 && possible; ++i) {
                 int a = diff[i] = samples[i][x - 3] - center;
                 int b = diff[i + 8] = samples[i + 8][x - 3] - center;
-                possible &= (std::max(a, b) > threshold ? 1 : 0) |
-                            (std::min(a, b) < -threshold ? 2 : 0);
+                possible &=
+                    (std::max(a, b) > threshold ? 1 : 0) | (std::min(a, b) < -threshold ? 2 : 0);
             }
             if (!possible) continue;
             int best = threshold;
@@ -181,8 +184,10 @@ std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
                 best = std::max(best, score);
             }
             if (best <= threshold) continue;
-            if (suppress) out[x] = best - 1;
-            else result.push_back({float(x), float(y)});
+            if (suppress)
+                out[x] = best - 1;
+            else
+                result.push_back({float(x), float(y)});
         }
     }
     if (suppress)

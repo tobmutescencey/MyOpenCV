@@ -1,7 +1,7 @@
 #include "detail.hpp"
+#include <cmath>
 #include <mycv/core/linalg.hpp>
 #include <mycv/imgproc/geom.hpp>
-#include <cmath>
 #include <stdexcept>
 
 namespace mycv {
@@ -52,9 +52,10 @@ struct Coordinate {
 
 // 插值表每轴 32 档。使用整数权重，四个邻点的权重和为 1024。
 template <class Map>
-void sample(const Mat &input, Mat &dst, Size size, int mode, BorderType border,
-            Scalar value, Map map) {
-    require(!input.empty() && (input.type == U8C1 || input.type == U8C3), "warp: expected U8C1/U8C3");
+void sample(const Mat &input, Mat &dst, Size size, int mode, BorderType border, Scalar value,
+            Map map) {
+    require(!input.empty() && (input.type == U8C1 || input.type == U8C3),
+            "warp: expected U8C1/U8C3");
     require(size.width > 0 && size.height > 0, "warp: invalid size");
     require(mode == INTER_LINEAR || mode == INTER_NEAREST, "warp: invalid interpolation");
     require(border == BORDER_CONSTANT || border == BORDER_REPLICATE || border == BORDER_REFLECT_101,
@@ -63,7 +64,8 @@ void sample(const Mat &input, Mat &dst, Size size, int mode, BorderType border,
     dst.create(size.height, size.width, src.type);
     const int cn = channels(src.type);
     uint8_t fill[3]{};
-    for (int c = 0; c < cn; ++c) fill[c] = saturate_cast<uint8_t>(value[c]);
+    for (int c = 0; c < cn; ++c)
+        fill[c] = saturate_cast<uint8_t>(value[c]);
     auto pixel = [&](int64_t x, int64_t y) -> const uint8_t * {
         if (x < 0 || x >= src.cols || y < 0 || y >= src.rows) {
             if (border == BORDER_CONSTANT) return fill;
@@ -99,10 +101,11 @@ void sample(const Mat &input, Mat &dst, Size size, int mode, BorderType border,
     });
 }
 
-void warp(const Mat &src, Mat &dst, const Mat &matrix, Size size, int flags,
-          BorderType border, Scalar value, bool perspective) {
+void warp(const Mat &src, Mat &dst, const Mat &matrix, Size size, int flags, BorderType border,
+          Scalar value, bool perspective) {
     require(matrix.rows == (perspective ? 3 : 2) && matrix.cols == 3 &&
-            (matrix.type == F32C1 || matrix.type == F64C1), "warp: invalid matrix");
+                (matrix.type == F32C1 || matrix.type == F64C1),
+            "warp: invalid matrix");
     Mat h = Mat::eye(3, 3, F64C1);
     Mat rows = h.rowRange(0, matrix.rows);
     matrix.convertTo(rows, DEPTH_64F);
@@ -151,14 +154,14 @@ Mat getPerspectiveTransform(const Point2f (&src)[4], const Point2f (&dst)[4]) {
     return fit(src, dst, 4);
 }
 
-void remap(const Mat &src, Mat &dst, const Mat &mapX, const Mat &mapY, int mode,
-           BorderType border, Scalar value) {
+void remap(const Mat &src, Mat &dst, const Mat &mapX, const Mat &mapY, int mode, BorderType border,
+           Scalar value) {
     require(mapX.type == F32C1 && mapY.type == F32C1 && mapX.rows == mapY.rows &&
-            mapX.cols == mapY.cols, "remap: expected equal F32C1 maps");
+                mapX.cols == mapY.cols,
+            "remap: expected equal F32C1 maps");
     Mat mx = detail::readable(mapX, dst), my = detail::readable(mapY, dst);
-    sample(src, dst, {mx.cols, mx.rows}, mode, border, value, [&](int x, int y) {
-        return Coordinate{mx.at<float>(y, x), my.at<float>(y, x)};
-    });
+    sample(src, dst, {mx.cols, mx.rows}, mode, border, value,
+           [&](int x, int y) { return Coordinate{mx.at<float>(y, x), my.at<float>(y, x)}; });
 }
 
 Mat remap(const Mat &src, const Mat &mx, const Mat &my, int mode, BorderType border, Scalar value) {
@@ -168,24 +171,24 @@ Mat remap(const Mat &src, const Mat &mx, const Mat &my, int mode, BorderType bor
 }
 
 void warpAffine(const Mat &src, Mat &dst, const Mat &matrix, Size size, int flags,
-                  BorderType border, Scalar value) {
+                BorderType border, Scalar value) {
     warp(src, dst, matrix, size, flags, border, value, false);
 }
 
-Mat warpAffine(const Mat &src, const Mat &matrix, Size size, int flags,
-               BorderType border, Scalar value) {
+Mat warpAffine(const Mat &src, const Mat &matrix, Size size, int flags, BorderType border,
+               Scalar value) {
     Mat dst;
     warpAffine(src, dst, matrix, size, flags, border, value);
     return dst;
 }
 
 void warpPerspective(const Mat &src, Mat &dst, const Mat &matrix, Size size, int flags,
-                  BorderType border, Scalar value) {
+                     BorderType border, Scalar value) {
     warp(src, dst, matrix, size, flags, border, value, true);
 }
 
-Mat warpPerspective(const Mat &src, const Mat &matrix, Size size, int flags,
-               BorderType border, Scalar value) {
+Mat warpPerspective(const Mat &src, const Mat &matrix, Size size, int flags, BorderType border,
+                    Scalar value) {
     Mat dst;
     warpPerspective(src, dst, matrix, size, flags, border, value);
     return dst;

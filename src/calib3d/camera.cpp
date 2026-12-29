@@ -1,11 +1,14 @@
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <mycv/calib3d/camera.hpp>
 #include <mycv/core/check.hpp>
 #include <mycv/core/linalg.hpp>
 #include <mycv/core/stat.hpp>
+#include <mycv/imgproc/draw.hpp>
 #include <mycv/imgproc/geom.hpp>
-#include <algorithm>
-#include <cmath>
-#include <limits>
+#include <numeric>
+#include <random>
 
 namespace mycv {
 namespace {
@@ -19,9 +22,7 @@ void validate(const CameraModel &c) {
         MYCV_ASSERT(std::isfinite(d));
 }
 
-double dot(Vec3d a, Vec3d b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
+double dot(Vec3d a, Vec3d b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 Vec3d cross(Vec3d a, Vec3d b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
@@ -29,7 +30,8 @@ Vec3d cross(Vec3d a, Vec3d b) {
 
 Vec3d rotate(const Matx33d &r, Vec3d p) {
     Vec3d q;
-    for (int i = 0; i < 3; ++i) q[i] = r(i, 0) * p[0] + r(i, 1) * p[1] + r(i, 2) * p[2];
+    for (int i = 0; i < 3; ++i)
+        q[i] = r(i, 0) * p[0] + r(i, 1) * p[1] + r(i, 2) * p[2];
     return q;
 }
 
@@ -84,7 +86,8 @@ Matx33d rodrigues(Vec3d r) {
     double theta = std::hypot(r[0], r[1], r[2]);
     MYCV_ASSERT(std::isfinite(theta));
     if (theta == 0) return {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    for (double &v : r.val) v /= theta;
+    for (double &v : r.val)
+        v /= theta;
     double c = std::cos(theta), s = std::sin(theta);
     Matx33d result;
     for (int i = 0; i < 3; ++i) {
@@ -105,14 +108,16 @@ std::vector<Point2f> projectPoints(const std::vector<Point3f> &points, Vec3d rve
     result.reserve(points.size());
     for (auto p : points) {
         auto q = rotate(r, {p.x, p.y, p.z});
-        for (int i = 0; i < 3; ++i) q[i] += tvec[i];
+        for (int i = 0; i < 3; ++i)
+            q[i] += tvec[i];
         MYCV_ASSERT(std::isfinite(q[2]) && q[2] != 0);
         result.push_back(checked(pixel(camera, q[0] / q[2], q[1] / q[2])));
     }
     return result;
 }
 
-std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points, const CameraModel &camera) {
+std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points,
+                                     const CameraModel &camera) {
     validate(camera);
     std::vector<Point2f> result;
     result.reserve(points.size());
@@ -131,7 +136,8 @@ void initUndistortMap(const CameraModel &camera, Size size, Mat &mapX, Mat &mapY
     for (int y = 0; y < size.height; ++y) {
         auto u = mx.ptr<float>(y), v = my.ptr<float>(y);
         for (int x = 0; x < size.width; ++x) {
-            auto p = checked(pixel(camera, (x - camera.cx) / camera.fx, (y - camera.cy) / camera.fy));
+            auto p =
+                checked(pixel(camera, (x - camera.cx) / camera.fx, (y - camera.cy) / camera.fy));
             u[x] = p.x;
             v[x] = p.y;
         }
@@ -164,20 +170,31 @@ using Pixels = std::vector<Point2f>;
 bool unit(Vec3d &a) {
     double length = std::sqrt(dot(a, a));
     if (!(length > 1e-12) || !std::isfinite(length)) return false;
-    for (double &v : a.val) v /= length;
+    for (double &v : a.val)
+        v /= length;
     return true;
 }
 
 // 用点云主轴判定共面性。中心化后所有尺度都以点云均方根半径为单位。
-bool initialPose(const World &world, const Pixels &points, Pose &pose) {
+int sampleSize(const World &world, Mat &vt) {
     int n = int(world.size());
     Mat xyz(n, 3, F64C1);
     for (int i = 0; i < n; ++i)
-        for (int k = 0; k < 3; ++k) xyz.at<double>(i, k) = world[i][k];
-    Mat w, u, vt;
+        for (int k = 0; k < 3; ++k)
+            xyz.at<double>(i, k) = world[i][k];
+    Mat w, u;
     svd(xyz, w, u, vt);
-    if (w.at<double>(1, 0) < 1e-7 * w.at<double>(0, 0)) return false;
-    bool planar = w.at<double>(2, 0) < 1e-6 * w.at<double>(0, 0);
+    double largest = w.at<double>(0, 0);
+    if (!largest || w.at<double>(1, 0) < 1e-7 * largest) return 0;
+    return w.at<double>(2, 0) < 1e-6 * largest ? 4 : 6;
+}
+
+bool initialPose(const World &world, const Pixels &points, Pose &pose) {
+    int n = int(world.size());
+    Mat w, u, vt;
+    int minimum = sampleSize(world, vt);
+    if (!minimum || n < minimum) return false;
+    bool planar = minimum == 4;
     Vec3d a, b, t;
     Vec3d e1{1, 0, 0}, e2{0, 1, 0};
     if (planar) {
@@ -186,7 +203,8 @@ bool initialPose(const World &world, const Pixels &points, Pose &pose) {
             e2[k] = vt.at<double>(1, k);
         }
         Pixels plane;
-        for (auto p : world) plane.push_back({float(dot(p, e1)), float(dot(p, e2))});
+        for (auto p : world)
+            plane.push_back({float(dot(p, e1)), float(dot(p, e2))});
         Mat h = findHomography(plane, points);
         if (h.empty()) return false;
         for (int k = 0; k < 3; ++k) {
@@ -195,7 +213,6 @@ bool initialPose(const World &world, const Pixels &points, Pose &pose) {
             t[k] = h.at<double>(k, 2);
         }
     } else {
-        if (n < 6) return false;
         // 非共面时解 3×4 投影矩阵 P，约束为 (P0 - x P2) X = (P1 - y P2) X = 0。
         Mat design = Mat::zeros(2 * n, 12, F64C1);
         for (int i = 0; i < n; ++i) {
@@ -242,7 +259,8 @@ Pose increment(const Pose &p, const double *delta) {
     for (int i = 0; i < 3; ++i) {
         next.t[i] = p.t[i] + delta[i + 3];
         for (int j = 0; j < 3; ++j)
-            for (int k = 0; k < 3; ++k) next.r(i, j) += dr(i, k) * p.r(k, j);
+            for (int k = 0; k < 3; ++k)
+                next.r(i, j) += dr(i, k) * p.r(k, j);
     }
     return next;
 }
@@ -281,7 +299,8 @@ double evaluate(const World &world, const Pixels &pixels, const CameraModel &cam
             }
             for (int a = 0; a < normal->rows; ++a) {
                 rhs->at<double>(a, 0) += j[a] * residual[k];
-                for (int b = 0; b < normal->cols; ++b) normal->at<double>(a, b) += j[a] * j[b];
+                for (int b = 0; b < normal->cols; ++b)
+                    normal->at<double>(a, b) += j[a] * j[b];
             }
         }
     }
@@ -295,7 +314,8 @@ bool refine(const World &world, const Pixels &pixels, const CameraModel &camera,
         double cost = evaluate(world, pixels, camera, pose, &normal, &rhs);
         if (!std::isfinite(cost)) return false;
         if (cost < 1e-16) return true;
-        for (int j = 0; j < 6; ++j) normal.at<double>(j, j) *= 1 + lambda;
+        for (int j = 0; j < 6; ++j)
+            normal.at<double>(j, j) *= 1 + lambda;
         if (!solve(normal, rhs, step)) return false;
         if (norm(step, NORM_INF) < 1e-11 && lambda < 1) return true;
         auto trial = increment(pose, step.ptr<double>(0));
@@ -329,7 +349,8 @@ Vec3d rotationVector(const Matx33d &r) {
         axis = direction;
     }
     unit(axis);
-    for (double &v : axis.val) v *= angle;
+    for (double &v : axis.val)
+        v *= angle;
     return axis;
 }
 } // namespace
@@ -337,7 +358,8 @@ Vec3d rotationVector(const Matx33d &r) {
 bool solvePnP(const std::vector<Point3f> &objects, const Pixels &pixels, const CameraModel &camera,
               Vec3d &rvec, Vec3d &tvec) {
     validate(camera);
-    MYCV_ASSERT(&rvec != &tvec && objects.size() == pixels.size() && objects.size() <= INT32_MAX / 2);
+    MYCV_ASSERT(&rvec != &tvec && objects.size() == pixels.size() &&
+                objects.size() <= INT32_MAX / 2);
     if (objects.size() < 4) return false;
     Vec3d center;
     World world;
@@ -355,16 +377,19 @@ bool solvePnP(const std::vector<Point3f> &objects, const Pixels &pixels, const C
             center[j] += world.back()[j];
         }
     }
-    for (double &v : center.val) v /= world.size();
+    for (double &v : center.val)
+        v /= world.size();
     double variance = 0;
     for (auto &p : world) {
-        for (int j = 0; j < 3; ++j) p[j] -= center[j];
+        for (int j = 0; j < 3; ++j)
+            p[j] -= center[j];
         variance += dot(p, p);
     }
     double scale = std::sqrt(variance / world.size());
     if (!(scale > 0)) return false;
     for (auto &p : world)
-        for (double &v : p.val) v /= scale;
+        for (double &v : p.val)
+            v /= scale;
     Pose pose;
     try {
         if (!initialPose(world, normalized, pose) || !refine(world, pixels, camera, pose))
@@ -374,8 +399,136 @@ bool solvePnP(const std::vector<Point3f> &objects, const Pixels &pixels, const C
     }
     auto offset = rotate(pose.r, center);
     rvec = rotationVector(pose.r);
-    for (int j = 0; j < 3; ++j) tvec[j] = scale * pose.t[j] - offset[j];
+    for (int j = 0; j < 3; ++j)
+        tvec[j] = scale * pose.t[j] - offset[j];
     return true;
+}
+
+namespace {
+struct PoseConsensus {
+    Vec3d rotation, translation;
+    std::vector<int> indices;
+    double cost = 0;
+};
+
+// 拟合子集后按所有观测点的像素误差评分。相机后方的点不能成为内点。
+bool tryPose(const std::vector<Point3f> &objects, const Pixels &pixels, const CameraModel &camera,
+             const std::vector<int> &subset, int minimum, double threshold, PoseConsensus &best) {
+    std::vector<Point3f> sample;
+    Pixels image;
+    for (int i : subset) {
+        sample.push_back(objects[i]);
+        image.push_back(pixels[i]);
+    }
+    PoseConsensus trial;
+    if (!solvePnP(sample, image, camera, trial.rotation, trial.translation)) return false;
+    auto r = rodrigues(trial.rotation);
+    for (int i = 0; i < int(objects.size()); ++i) {
+        auto p = objects[i];
+        auto q = rotate(r, {p.x, p.y, p.z});
+        for (int j = 0; j < 3; ++j)
+            q[j] += trial.translation[j];
+        if (q[2] <= 0) continue;
+        auto uv = pixel(camera, q[0] / q[2], q[1] / q[2]);
+        double error = std::hypot(uv.x - pixels[i].x, uv.y - pixels[i].y);
+        if (error <= threshold) {
+            trial.indices.push_back(i);
+            trial.cost += error * error;
+        }
+    }
+    if (int(trial.indices.size()) < minimum || trial.indices.size() < best.indices.size())
+        return false;
+    if (trial.indices.size() == best.indices.size() && trial.cost >= best.cost) return false;
+    best = std::move(trial);
+    return true;
+}
+} // namespace
+
+bool solvePnPRansac(const std::vector<Point3f> &objects, const Pixels &pixels,
+                    const CameraModel &camera, Vec3d &rvec, Vec3d &tvec, std::vector<int> &inliers,
+                    int maxIterations, double threshold, double confidence) {
+    validate(camera);
+    MYCV_ASSERT(&rvec != &tvec && objects.size() == pixels.size() &&
+                objects.size() <= INT32_MAX / 2);
+    MYCV_ASSERT(maxIterations > 0 && threshold > 0 && std::isfinite(threshold));
+    MYCV_ASSERT(confidence > 0 && confidence < 1);
+    const int n = int(objects.size());
+    if (n < 4) return false;
+    Vec3d center;
+    for (int i = 0; i < n; ++i) {
+        auto p = objects[i];
+        for (float value : {p.x, p.y, p.z, pixels[i].x, pixels[i].y})
+            if (!std::isfinite(value)) return false;
+        center[0] += p.x;
+        center[1] += p.y;
+        center[2] += p.z;
+    }
+    World world;
+    for (auto p : objects)
+        world.emplace_back(p.x - center[0] / n, p.y - center[1] / n, p.z - center[2] / n);
+    Mat axes;
+    int minimum;
+    try {
+        minimum = sampleSize(world, axes);
+    } catch (const std::runtime_error &) {
+        return false;
+    }
+    if (!minimum || n < minimum) return false;
+    if (n == minimum) maxIterations = 1;
+    std::mt19937 random(0x504e50);
+    std::vector<int> ids(n), subset(minimum);
+    std::iota(ids.begin(), ids.end(), 0);
+    PoseConsensus best;
+    for (int iteration = 0; iteration < maxIterations; ++iteration) {
+        for (int j = 0; j < minimum; ++j) {
+            int k = std::uniform_int_distribution<int>(j, n - 1)(random);
+            std::swap(ids[j], ids[k]);
+            subset[j] = ids[j];
+        }
+        if (!tryPose(objects, pixels, camera, subset, minimum, threshold, best)) continue;
+        // 用当前内点重估，再依据无放回抽样概率更新剩余迭代上限。
+        for (int pass = 0; pass < 3 && int(best.indices.size()) > minimum; ++pass) {
+            auto previous = best.indices;
+            if (!tryPose(objects, pixels, camera, previous, minimum, threshold, best) ||
+                previous == best.indices)
+                break;
+        }
+        if (int(best.indices.size()) == n) break;
+        double probability = 1;
+        for (int j = 0; j < minimum; ++j)
+            probability *= (int(best.indices.size()) - j) / double(n - j);
+        double count = std::ceil(std::log1p(-confidence) / std::log1p(-probability));
+        if (count < maxIterations) maxIterations = int(count);
+    }
+    if (best.indices.empty()) return false;
+    rvec = best.rotation;
+    tvec = best.translation;
+    inliers = std::move(best.indices);
+    return true;
+}
+
+void drawFrameAxes(Mat &image, const CameraModel &camera, Vec3d rvec, Vec3d tvec, double length,
+                   int thickness) {
+    validate(camera);
+    MYCV_ASSERT(!image.empty() && image.type == U8C3 && thickness > 0);
+    MYCV_ASSERT(length > 0 && std::isfinite(length));
+    for (double component : tvec.val)
+        MYCV_ASSERT(std::isfinite(component));
+    auto r = rodrigues(rvec);
+    if (tvec[2] <= 0) return;
+    auto point = [&](Vec3d p) {
+        auto uv = pixel(camera, p[0] / p[2], p[1] / p[2]);
+        MYCV_ASSERT(std::isfinite(uv.x) && std::isfinite(uv.y));
+        return Point{saturate_cast<int>(uv.x), saturate_cast<int>(uv.y)};
+    };
+    auto origin = point(tvec);
+    const Scalar colors[] = {{0, 0, 255}, {0, 255, 0}, {255, 0, 0}};
+    for (int i = 0; i < 3; ++i) {
+        auto end = tvec;
+        for (int j = 0; j < 3; ++j)
+            end[j] += length * r(j, i);
+        if (end[2] > 0) line(image, origin, point(end), colors[i], thickness);
+    }
 }
 
 namespace {
@@ -413,8 +566,8 @@ bool initialCamera(const Views &views, Size size, const Pixels &plane, CameraMod
     double cx = -b[2] / b[0], cy = -b[3] / b[1];
     double d = b[4] + b[2] * cx + b[3] * cy;
     if (d / b[0] <= 0) return false;
-    camera = {scale * std::sqrt(d / b[0]), scale * std::sqrt(d / b[1]),
-              ox + scale * cx, oy + scale * cy};
+    camera = {scale * std::sqrt(d / b[0]), scale * std::sqrt(d / b[1]), ox + scale * cx,
+              oy + scale * cy};
     return true;
 }
 
@@ -431,7 +584,8 @@ bool calibrationStep(const Views &views, const World &world, const CameraModel &
     for (size_t i = 0; i < views.size(); ++i) {
         Mat h = Mat::zeros(15, 15, F64C1), g = Mat::zeros(15, 1, F64C1);
         if (!std::isfinite(evaluate(world, views[i], camera, poses[i], &h, &g))) return false;
-        for (int j = 0; j < 15; ++j) h.at<double>(j, j) *= 1 + lambda;
+        for (int j = 0; j < 15; ++j)
+            h.at<double>(j, j) *= 1 + lambda;
         Mat a = h.roi({0, 0, 6, 6}), b = h.roi({6, 0, 9, 6}), inv;
         if (!invert(a, inv)) return false;
         Mat offset = inv * g.rowRange(0, 6), coupling = inv * b;
@@ -446,8 +600,9 @@ bool calibrationStep(const Views &views, const World &world, const CameraModel &
     Mat delta;
     if (!solve(system, target, delta)) return false;
     auto d = delta.ptr<double>(0);
-    trial = {camera.fx + d[0], camera.fy + d[1], camera.cx + d[2], camera.cy + d[3],
-             camera.k1 + d[4], camera.k2 + d[5], camera.p1 + d[6], camera.p2 + d[7], camera.k3 + d[8]};
+    trial = {camera.fx + d[0], camera.fy + d[1], camera.cx + d[2],
+             camera.cy + d[3], camera.k1 + d[4], camera.k2 + d[5],
+             camera.p1 + d[6], camera.p2 + d[7], camera.k3 + d[8]};
     for (size_t i = 0; i < steps.size(); ++i) {
         Mat correction = steps[i].coupling * delta;
         double step[6];
@@ -462,12 +617,14 @@ bool calibrationStep(const Views &views, const World &world, const CameraModel &
 bool calibrateCamera(const Views &views, Size imageSize, Size pattern, double squareSize,
                      CalibrationResult &result) {
     MYCV_ASSERT(imageSize.width > 0 && imageSize.height > 0);
-    MYCV_ASSERT(pattern.width >= 3 && pattern.height >= 3 && squareSize > 0 && std::isfinite(squareSize));
+    MYCV_ASSERT(pattern.width >= 3 && pattern.height >= 3 && squareSize > 0 &&
+                std::isfinite(squareSize));
     MYCV_ASSERT(views.size() <= INT32_MAX / 2);
     if (views.size() < 3) return false;
     for (const auto &view : views) {
         MYCV_ASSERT(view.size() == size_t(pattern.width) * pattern.height);
-        for (auto p : view) MYCV_ASSERT(std::isfinite(p.x) && std::isfinite(p.y));
+        for (auto p : view)
+            MYCV_ASSERT(std::isfinite(p.x) && std::isfinite(p.y));
     }
     Pixels plane;
     World world;
@@ -490,7 +647,8 @@ bool calibrateCamera(const Views &views, Size imageSize, Size pattern, double sq
         }
         auto cost = [&](const CameraModel &c, const std::vector<Pose> &p) {
             double sum = 0;
-            for (size_t i = 0; i < views.size(); ++i) sum += evaluate(world, views[i], c, p[i]);
+            for (size_t i = 0; i < views.size(); ++i)
+                sum += evaluate(world, views[i], c, p[i]);
             return sum;
         };
         double error = cost(camera, poses), lambda = 1e-3;

@@ -108,6 +108,7 @@ MyOpenCV/
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
 │   ├── test_calibration.cpp     棋盘检测与标定回归
+│   ├── test_pose_ransac.cpp     含离群点的位姿与坐标轴绘制
 │   ├── test_camera.cpp          投影与位姿恢复
 │   ├── test_orb.cpp             旋转与尺度匹配
 │   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
@@ -120,6 +121,7 @@ MyOpenCV/
 ├── samples/
 │   ├── stitch.cpp               命令行拼接两张图
 │   ├── calibrate.cpp            摄像头和照片标定示例
+│   ├── pose_ransac.cpp          模拟动态位姿及误匹配筛选
 │   ├── pose.cpp                 模拟立方体位姿估计
 │   ├── preview.cpp              实时摄像头预览
 │   ├── capture.cpp              采集并保存单帧
@@ -504,8 +506,31 @@ if (mycv::solvePnP(object, image, camera, r, t)) {
 ```
 
 - 世界点到相机坐标的变换为 Xc = R Xw + t。旋转向量长度是弧度，平移与三维点使用同一单位。投影时深度不能为零。
-- 平面至少 4 对点，以单应矩阵初始化；非平面至少 6 对点，以 DLT 初始化。两者均用阻尼最小二乘优化像素重投影误差。点数不足、退化或求解失败返回 false，保留输出。当前无离群点剔除，使用前应核对点的对应关系。
+- 平面至少 4 对点，以单应矩阵初始化；非平面至少 6 对点，以 DLT 初始化。两者均用阻尼最小二乘优化像素重投影误差。点数不足、退化或求解失败返回 false，保留输出。普通 `solvePnP` 使用全部点，存在误匹配时可用 `solvePnPRansac`。
 - `undistortPoints` 用牛顿法返回归一化坐标，不能直接当成原始像素输入上述示例。`undistort` 支持 U8C1、U8C3，保持原尺寸与内参。处理视频时可先调用 `initUndistortMap(camera, size, mapX, mapY)`，然后逐帧复用 `remap`。
+
+## 鲁棒位姿估计与三维坐标轴
+
+```bash
+cmake --build build --target sample_pose_ransac
+./build/sample_pose_ransac
+```
+
+示例使用模拟相机，无需标定或接入摄像头。绿色圆点为内点，橙色叉为被剔除的观测，
+蓝灰色线框根据估计位姿投影。空格切换误匹配，Q 或 Esc 退出。传入正整数可限制帧数。
+无 SDL2 时可运行 `./build/sample_pose_ransac --save pose.ppm` 保存首帧，会覆盖同名文件。
+
+```cpp
+std::vector<int> inliers;
+mycv::Vec3d r, t;
+if (mycv::solvePnPRansac(object, image, camera, r, t, inliers)) {
+    mycv::drawFrameAxes(frame, camera, r, t, 50);
+}
+```
+
+- 平面每轮抽取 4 对点，非平面抽取 6 对。默认最多 500 次，阈值 3 像素，目标置信度 0.99。固定随机种子，按内点数及平方误差选择模型，再用内点重新拟合。返回的下标按原输入顺序排列。求解失败保留输出。
+- 仅相机前方且重投影误差不超过阈值的点计为内点。应用中还应根据场景检查内点数量和空间分布，最小点集本身没有排错冗余。
+- `drawFrameAxes` 在 U8C3 画面上绘制 X 红、Y 绿、Z 蓝三条轴，轴长与平移单位一致。原点在相机后方时跳过绘制，端点在相机后方时跳过对应轴。
 
 ## ORB 多尺度特征
 
