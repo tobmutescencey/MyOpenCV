@@ -229,12 +229,9 @@ void imwrite(const std::string& path, const Mat& m, int jpegQuality = 95);
 - **P6 读进来转成 BGR，写出去转回 RGB**。OpenCV 的颜色约定是 BGR，只有转一下才能和 `cv::cvtColor` 对应上，JPEG 同理
 - 格式判断看内容不看扩展名：把 JPEG 改名成 `.pgm` 也能正确读出
 - JPEG 编解码链 libjpeg（`find_package(JPEG)`，没装就只支持 PGM/PPM，配置时会打印提示）
-
-- **P6 读进来转成 BGR，写出去转回 RGB**。OpenCV 的颜色约定是 BGR，只有转一下才能和 `cv::cvtColor` 对应上
-- 头部解析必须顺序进行，没有固定偏移：字段之间任意空白分隔，`#` 到行尾是注释
-- `MAXVAL` 后面**一个空白字符**，`eatSeparator` 只吃一个；CRLF 时 `\r` 后补一个 `\n`
-- 读数字时多看的那个字符必须 `putback` 回去，否则 `MAXVAL` 后的分隔符被吃掉，整张图偏移一个字节
-- 只支持 `MAXVAL=255`，16 位 PGM 抛异常
+- P5/P6 的魔数、宽、高和 `MAXVAL` 之间需要空白分隔。字段间的空白后可写 `#` 行注释。
+- 宽、高必须是 `int` 范围内的正十进制数，仅支持 `MAXVAL=255`。`MAXVAL` 后只读取一个空白分隔符（CRLF 算一个），后面的空白或 `#` 按像素读取。
+- 读取 P5/P6 时需要可定位的文件。分配图像前检查像素字节数和文件剩余长度。数字溢出、分隔符非法或像素数据不足时抛出 `std::runtime_error`。
 
 测试：往返（写出去再读回来逐像素比）、PIL 交叉验证（`imwrite` 的文件 PIL 能读且像素一致）、cv2 交叉验证、CRLF 头部、ROI 写入（不连续路径）；JPEG 样图解码与 `cv::imread` 逐像素一致。编码测试检查 OpenCV 读回的尺寸和彩色图往返误差。
 
@@ -392,14 +389,13 @@ void circle(Mat &img, Point center, int radius, const Scalar &color, int thickne
 void ellipse(Mat &img, Point center, Size axes, const Scalar &color, int thickness = 1);
 ```
 
-就地往图上画点，不改变其他像素。`thickness = 1` 描边、`-1` 填充。
+绘图支持非空的 **1～4 通道 8U 图像**，超过 4 通道时在修改图像前抛出 `std::runtime_error`。仅绘制图像内的部分。闭合图形用 `thickness = 1` 描边、`-1` 填充。
 
-- `line` 用 Bresenham
+- `line` 直接计算可见区间内的 Bresenham 像素，粗线使用方形笔刷，`thickness = -1` 按 1 处理。
 - `rectangle` ：四条 `line`，四个角画两次无害
 - `circle` 内部调 `ellipse`，圆就是 `axes = {r, r}` 的特例，一套光栅化算法
-- `ellipse` 用 Zingl 的整数算法。**参数 `A`/`B` 是直径**（`A = |x1-x0| = 2·rx`），传半轴会画出只有一半大的椭圆
+- `ellipse` 的 `axes` 表示正半轴。描边通常使用 Zingl 算法，任一半轴超过 65536 时改为按可见行和列计算边界，边缘像素的取整可能有差异。
 - 填充走的是另一条路：浮点扫描线，`dx = rx·√(1-(dy/ry)²)`
-- 越界点直接丢弃 = 裁剪，部分在图外的线段会自动只画里面那段
 - `Scalar` 是 `double`，写进 `U8` 前必须 clamp（`{300,-5,128}` → `255/0/128`）
 
 **circle / ellipse 和 OpenCV 对不上**：OpenCV 用参数化步进，`cv::circle` 在 r=5 时第 2 行是 `###.###`（中间缺一格）。复刻它要读 `drawing.cpp` 的定点算法，投入产出比太低。测试里用弱断言：轴对称、四个轴顶点落在半径上、填充面积在 `π·rx·ry` 的 10% 内。
@@ -419,8 +415,8 @@ RotatedRect minAreaRect(const std::vector<Point> &contour);        // 最小旋�
 - 使用 **Moore 邻域跟踪**：从每个连通域最左上的白像素起步，沿 8 邻域绕一圈
 - **起点手动加进轮廓**。`contour` 从第二个点开始推的话，圆的顶点会漏掉一行，外接矩形少 1 像素
 - 扫描从"来路"的顺时针下一位开始，不能从来路本身开始，否则原地打转（2026.11.21）
-- `boundingRect` 的宽高是 `max - min + 1`，`+1` 是端点本身
-- `contourArea` 用鞋带公式，`long long` 累加；结果可能为负，取绝对值再乘 0.5
+- `boundingRect` 的宽高包含两端，按 `max - min + 1` 计算。宽或高超出 `int` 范围时抛出 `std::runtime_error`。`minAreaRect` 在凸包退化为点或线时也使用这个限制。
+- `contourArea` 用鞋带公式，单条边的行列式用 64 位整数计算，使用 `long double` 累加，最终返回 `double` 面积。
 
 测试：实心矩形、两个分离物体、L 形、带孔方环、单像素、三个物体+噪声，共六组。对拍检查轮廓数量和每个外接矩形，并打印最大面积差。
 

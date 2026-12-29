@@ -11,7 +11,7 @@ namespace mycv {
 // 只取外轮廓，内孔不单独返回。
 std::vector<std::vector<Point>> findContours(const Mat &binary);
 
-// 轮廓的外接矩形（轴对齐）
+// 轮廓的外接矩形（轴对齐，包含两端）。宽或高超出 int 范围时抛 runtime_error。
 Rect boundingRect(const std::vector<Point> &contour);
 
 // 轮廓面积（鞋带公式）
@@ -20,7 +20,7 @@ double contourArea(const std::vector<Point> &contour);
 // 凸包，顺时针，去掉共线点。点数少于 3 时返回原值
 std::vector<Point> convexHull(std::vector<Point> pts);
 
-// 最小面积外接旋转矩形。先求凸包，再用旋转卡壳在线性时间内求最小包围盒
+// 最小面积外接旋转矩形。退化为点或线时沿用 boundingRect 的尺寸限制。
 RotatedRect minAreaRect(const std::vector<Point> &contour);
 
 } // namespace mycv

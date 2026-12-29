@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mycv/core/check.hpp>
 #include <mycv/core/types.hpp>
 #include <mycv/imgproc/contours.hpp>
@@ -125,21 +126,26 @@ Rect boundingRect(const std::vector<Point> &contour) {
         if (p.y < ymin) ymin = p.y;
         if (p.y > ymax) ymax = p.y;
     }
-    return {xmin, ymin, xmax - xmin + 1, ymax - ymin + 1};
+    const int64_t width = int64_t(xmax) - xmin + 1;
+    const int64_t height = int64_t(ymax) - ymin + 1;
+    MYCV_ASSERT(width <= std::numeric_limits<int>::max());
+    MYCV_ASSERT(height <= std::numeric_limits<int>::max());
+    return {xmin, ymin, static_cast<int>(width), static_cast<int>(height)};
 }
 
 double contourArea(const std::vector<Point> &contour) {
     if (contour.size() < 3) return 0.0;
 
     // 鞋带公式：2*面积 = |Σ (x_i * y_{i+1} - x_{i+1} * y_i)|
-    long long twice = 0;
+    // 单条边的行列式可用 int64_t 表示，所有边之和可能超出该范围。
+    long double twice = 0;
     const std::size_t n = contour.size();
     for (std::size_t i = 0; i < n; ++i) {
         const Point &a = contour[i];
         const Point &b = contour[(i + 1) % n];
-        twice += static_cast<long long>(a.x) * b.y - static_cast<long long>(b.x) * a.y;
+        twice += int64_t(a.x) * b.y - int64_t(b.x) * a.y;
     }
-    return std::abs(static_cast<double>(twice)) * 0.5;
+    return static_cast<double>(std::abs(twice) * 0.5L);
 }
 
 std::vector<Point> convexHull(std::vector<Point> pts) {
@@ -148,10 +154,17 @@ std::vector<Point> convexHull(std::vector<Point> pts) {
     std::sort(pts.begin(), pts.end(),
               [](const Point &a, const Point &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
 
-    // 叉积 > 0 左转，< 0 右转，= 0 共线
-    auto cross = [](const Point &o, const Point &a, const Point &b) {
-        return static_cast<long long>(a.x - o.x) * (b.y - o.y) -
-               static_cast<long long>(a.y - o.y) * (b.x - o.x);
+    // 判断 ax*by > ay*bx。坐标差的绝对值最多为 UINT32_MAX，
+    // 先比较符号，再用无符号乘积比较大小，避免有符号乘法和相减溢出。
+    auto turnsLeft = [](const Point &o, const Point &a, const Point &b) {
+        const int64_t ax = int64_t(a.x) - o.x, ay = int64_t(a.y) - o.y;
+        const int64_t bx = int64_t(b.x) - o.x, by = int64_t(b.y) - o.y;
+        const bool negL = ax && by && ((ax < 0) != (by < 0));
+        const bool negR = ay && bx && ((ay < 0) != (bx < 0));
+        if (negL != negR) return negR;
+        const uint64_t lhs = uint64_t(std::abs(ax)) * std::abs(by);
+        const uint64_t rhs = uint64_t(std::abs(ay)) * std::abs(bx);
+        return negL ? lhs < rhs : lhs > rhs;
     };
 
     std::vector<Point> hull;
@@ -159,7 +172,7 @@ std::vector<Point> convexHull(std::vector<Point> pts) {
 
     // 下凸包：左到右，遇到右转就把栈顶弹掉
     for (const auto &p : pts) {
-        while (hull.size() >= 2 && cross(hull[hull.size() - 2], hull.back(), p) <= 0)
+        while (hull.size() >= 2 && !turnsLeft(hull[hull.size() - 2], hull.back(), p))
             hull.pop_back();
         hull.push_back(p);
     }
@@ -168,7 +181,7 @@ std::vector<Point> convexHull(std::vector<Point> pts) {
     const std::size_t lower = hull.size();
     for (int i = static_cast<int>(pts.size()) - 2; i >= 0; --i) {
         const Point &p = pts[static_cast<std::size_t>(i)];
-        while (hull.size() > lower && cross(hull[hull.size() - 2], hull.back(), p) <= 0)
+        while (hull.size() > lower && !turnsLeft(hull[hull.size() - 2], hull.back(), p))
             hull.pop_back();
         hull.push_back(p);
     }

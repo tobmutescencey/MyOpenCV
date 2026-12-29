@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <istream>
+#include <limits>
 #include <memory>
 #include <mycv/core/check.hpp>
 #include <mycv/core/types.hpp>
@@ -25,33 +26,31 @@ namespace {
 
 // ---------- PGM / PPM ----------
 
-// 跳过空白和 # 注释，读一个十进制整数。数字后的分隔符还回流出
+// 每个数字字段前都需要分隔符。只在头部字段之间跳过注释。
 int readInt(std::istream &in) {
-    int ch;
-    do {
-        ch = in.get();
-        if (ch == EOF) throw std::runtime_error("P5/P6: 头部意外结束");
-        if (ch == '#') {
-            while (ch != EOF && ch != '\n')
-                ch = in.get();
-        }
-    } while (std::isspace(ch));
-
-    int v = 0;
-    bool any = false;
-    while (ch >= '0' && ch <= '9') {
-        v = v * 10 + (ch - '0');
-        any = true;
-        ch = in.get();
+    if (!std::isspace(in.get())) throw std::runtime_error("P5/P6: 头部缺少空白分隔符");
+    for (;;) {
+        while (std::isspace(in.peek()))
+            in.get();
+        if (in.peek() != '#') break;
+        in.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
     }
-    if (!any) throw std::runtime_error("P5/P6: 头部数字非法");
-    if (ch != EOF) in.putback(static_cast<char>(ch));
+
+    if (!std::isdigit(in.peek())) throw std::runtime_error("P5/P6: 头部数字非法");
+    int v = 0;
+    while (std::isdigit(in.peek())) {
+        const int digit = in.get() - '0';
+        if (v > (std::numeric_limits<int>::max() - digit) / 10)
+            throw std::runtime_error("P5/P6: 头部数字超出 int 范围");
+        v = v * 10 + digit;
+    }
     return v;
 }
 
 // maxval 后面恰好一个空白。CRLF 是两个，'\r' 之后补一个 '\n'
 void eatSeparator(std::istream &in) {
     const int sep = in.get();
+    if (!std::isspace(sep)) throw std::runtime_error("P5/P6: MAXVAL 后缺少空白分隔符");
     if (sep == '\r' && in.peek() == '\n') in.get();
 }
 
@@ -72,13 +71,20 @@ Mat readPnm(const std::string &path) {
     eatSeparator(in);
 
     const int chans = (kind == '6') ? 3 : 1;
-    Mat m;
-    m.create(h, w, chans == 3 ? U8C3 : U8C1);
-
-    const std::size_t want = static_cast<std::size_t>(m.rows) * m.step;
-    in.read(reinterpret_cast<char *>(m.data), static_cast<std::streamsize>(want));
-    if (!in || static_cast<std::size_t>(in.gcount()) != want)
+    // 分配前检查字节数及剩余文件长度，避免按截断文件的声明尺寸分配。
+    if (w > std::numeric_limits<std::streamsize>::max() / h / chans)
+        throw std::runtime_error("imread: 像素数据过大 " + path);
+    const auto want = static_cast<std::streamsize>(w) * h * chans;
+    const auto start = in.tellg();
+    in.seekg(0, std::ios::end);
+    if (start == -1 || !in || in.tellg() - start < want)
         throw std::runtime_error("imread: 像素数据不足 " + path);
+    in.seekg(start);
+    if (!in) throw std::runtime_error("imread: 无法定位像素数据 " + path);
+
+    Mat m(h, w, chans == 3 ? U8C3 : U8C1);
+    in.read(reinterpret_cast<char *>(m.data), want);
+    if (!in || in.gcount() != want) throw std::runtime_error("imread: 像素数据不足 " + path);
 
     // PPM 存 RGB，转成 BGR 和 OpenCV 一致
     if (chans == 3) {
