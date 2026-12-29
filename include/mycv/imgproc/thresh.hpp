@@ -11,7 +11,8 @@ enum ThreshType {
     THRESH_TOZERO_INV = 4,
 };
 
-// 目前支持 U8C1/U8C3,多通道单独处理
+// 对 8U 各通道独立比较。BINARY 将严格大于阈值的元素置为 maxval，其余置零。
+// TRUNC 限制上界，TOZERO 将未超过阈值的元素清零，INV 反转判断条件。
 Mat threshold(const Mat &src, double thresh, double maxval, int type);
 void threshold(const Mat &input, Mat &dst, double thresh, double maxval, int type);
 

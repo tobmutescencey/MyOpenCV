@@ -54,6 +54,8 @@ void drawLine(Mat &img, Point a, Point b, int thickness, const Scalar &c, int cn
     if (std::max(a.y, b.y) + r < 0 || std::min(a.y, b.y) - r >= height) return;
     const int64_t dx = std::abs(int64_t(b.x) - a.x);
     const int64_t dy = std::abs(int64_t(b.y) - a.y);
+    // 走过 step 列后，理想纵向位移为 step * dy / dx。
+    // 直接求最近整数，保留裁剪前的误差相位，无需从图外端点逐步推进。
     auto yAt = [&](int64_t x) -> int64_t {
         if (dx == 0) return a.y;
         // 恰好半格时向起点取整。步数和 dy 都不超过 UINT32_MAX。

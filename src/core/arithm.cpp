@@ -3,13 +3,16 @@
 
 #include "depth.hpp"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <type_traits>
 
 namespace mycv {
 namespace {
-template <class T, class Op> T applyScalar(T a, T b, Op op) {
+// binaryOp 检查输入并处理重叠视图，dispatch 按深度选择类型。
+// binaryImpl 遍历每行，传入的运算对象负责单个标量的运算和范围处理。
+template <class T, class Op> T arithmeticValue(T a, T b, Op op) {
     if constexpr (std::is_floating_point_v<T>) {
         return op(a, b);
     } else if constexpr (std::is_same_v<T, int32_t>) {
@@ -33,7 +36,7 @@ template <class T, class Op> void binaryImpl(const Mat &a, const Mat &b, Mat &ds
         const auto *pb = b.ptr<T>(y);
         auto *out = dst.ptr<T>(y);
         for (size_t x = 0; x < width; ++x)
-            out[x] = applyScalar(pa[x], pb[x], op);
+            out[x] = op(pa[x], pb[x]);
     }
 }
 
@@ -47,14 +50,13 @@ template <class Op> void binaryOp(const Mat &src1, const Mat &src2, Mat &dst, Op
     const Mat b = src2.owner == dst.owner && &src2 != &dst ? src2.clone() : src2;
     dst.create(a.rows, a.cols, a.type);
 
-    detail::dispatch(depthOf(a.type), [&](auto sample) {
-        binaryImpl<decltype(sample)>(a, b, dst, op);
-    });
+    detail::dispatch(depthOf(a.type),
+                     [&](auto sample) { binaryImpl<decltype(sample)>(a, b, dst, op); });
 }
 } // namespace
 
 void add(const Mat &src1, const Mat &src2, Mat &dst) {
-    binaryOp(src1, src2, dst, std::plus<>{});
+    binaryOp(src1, src2, dst, [](auto a, auto b) { return arithmeticValue(a, b, std::plus<>{}); });
 }
 
 Mat add(const Mat &src1, const Mat &src2) {
@@ -64,7 +66,7 @@ Mat add(const Mat &src1, const Mat &src2) {
 }
 
 void subtract(const Mat &src1, const Mat &src2, Mat &dst) {
-    binaryOp(src1, src2, dst, std::minus<>{});
+    binaryOp(src1, src2, dst, [](auto a, auto b) { return arithmeticValue(a, b, std::minus<>{}); });
 }
 
 Mat subtract(const Mat &src1, const Mat &src2) {
@@ -74,7 +76,8 @@ Mat subtract(const Mat &src1, const Mat &src2) {
 }
 
 void multiply(const Mat &src1, const Mat &src2, Mat &dst) {
-    binaryOp(src1, src2, dst, std::multiplies<>{});
+    binaryOp(src1, src2, dst,
+             [](auto a, auto b) { return arithmeticValue(a, b, std::multiplies<>{}); });
 }
 
 Mat multiply(const Mat &src1, const Mat &src2) {
@@ -83,4 +86,45 @@ Mat multiply(const Mat &src1, const Mat &src2) {
     return dst;
 }
 
+void absdiff(const Mat &a, const Mat &b, Mat &dst) {
+    binaryOp(a, b, dst, [](auto x, auto y) {
+        if constexpr (std::is_floating_point_v<decltype(x)>) return std::abs(x - y);
+        return x < y ? arithmeticValue(y, x, std::minus<>{})
+                     : arithmeticValue(x, y, std::minus<>{});
+    });
+}
+
+Mat absdiff(const Mat &a, const Mat &b) {
+    Mat dst;
+    absdiff(a, b, dst);
+    return dst;
+}
+
+void divide(const Mat &a, const Mat &b, Mat &dst, double scale) {
+    binaryOp(a, b, dst, [scale](auto x, auto y) {
+        using T = decltype(x);
+        if constexpr (std::is_integral_v<T>) {
+            if (y == 0) return T{0};
+        }
+        return saturate_cast<T>(scale * x / y);
+    });
+}
+
+Mat divide(const Mat &a, const Mat &b, double scale) {
+    Mat dst;
+    divide(a, b, dst, scale);
+    return dst;
+}
+
+void addWeighted(const Mat &a, double alpha, const Mat &b, double beta, double gamma, Mat &dst) {
+    binaryOp(a, b, dst, [=](auto x, auto y) {
+        return saturate_cast<decltype(x)>(alpha * x + beta * y + gamma);
+    });
+}
+
+Mat addWeighted(const Mat &a, double alpha, const Mat &b, double beta, double gamma) {
+    Mat dst;
+    addWeighted(a, alpha, b, beta, gamma, dst);
+    return dst;
+}
 } // namespace mycv

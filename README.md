@@ -3,6 +3,8 @@
 笔者想深入探寻CV底层原理，于是心血来潮，基于OpenCV 4.10,
 从零实现一套精简版 OpenCV。
 
+开发与测试约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 项目结构
 
 ```text
@@ -20,8 +22,11 @@ MyOpenCV/
 │   │   ├── memory.hpp           对齐内存分配
 │   │   ├── saturate.hpp         饱和转换
 │   │   ├── matx.hpp             固定尺寸矩阵与向量
-│   │   ├── arithm.hpp           逐元素加减乘
-│   │   ├── linalg.hpp           通用矩阵乘法 gemm
+│   │   ├── arithm.hpp           逐元素运算
+│   │   ├── channels.hpp         通道拆分、提取与合并
+│   │   ├── stat.hpp             统计归约
+│   │   ├── mathfuncs.hpp        逐元素数学函数
+│   │   ├── linalg.hpp           矩阵乘法、求解与分解
 │   │   ├── matrix_ops.hpp       转置、拼接与平铺
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── imgproc/
@@ -40,7 +45,11 @@ MyOpenCV/
 │   ├── core/
 │   │   ├── mat.cpp              Mat 生命周期与视图管理
 │   │   ├── copy.cpp             初始化、填充与掩膜复制
-│   │   ├── arithm.cpp           逐元素加减乘
+│   │   ├── arithm.cpp           逐元素运算
+│   │   ├── channels.cpp         通道拆分、提取与合并
+│   │   ├── stat.cpp             统计归约
+│   │   ├── mathfuncs.cpp        逐元素数学函数
+│   │   ├── linalg.cpp           LU、QR、SVD 与方程求解
 │   │   ├── gemm.cpp             实数和复数矩阵乘法
 │   │   ├── matrix_ops.cpp       转置、拼接与平铺
 │   │   ├── depth.hpp            深度分发
@@ -64,12 +73,15 @@ MyOpenCV/
 │   ├── test_utils.hpp           公共断言、异常检查与随机图像
 │   ├── test_matrix.cpp          矩阵视图、掩膜与重叠内存
 │   ├── test_arithm.cpp          逐元素运算、数值边界与重叠视图
+│   ├── test_core_ops.cpp        统计、通道、算术与数学函数
+│   ├── test_linalg.cpp          分解与求解残差
 │   ├── test_gemm.cpp            矩阵乘法、转置与重叠视图
 │   ├── test_mat.cpp             Mat 行为、移动语义与内存复用
 │   ├── test_regressions.cpp     边界尺寸、类型与 JPEG 回归测试
 │   ├── test_pipeline.cpp        输出复用、重叠 ROI、转换与滤波测试
 │   ├── compare/
-│   │   ├── arithm.cpp           逐元素加减乘对拍
+│   │   ├── arithm.cpp           逐元素运算对拍
+│   │   ├── core_ops.cpp         统计、算术、数学函数与线性代数对拍
 │   │   ├── gemm.cpp             矩阵乘法对拍
 │   │   ├── matrix.cpp           矩阵操作对拍
 │   │   ├── compare_utils.hpp    图像视图与最大绝对误差
@@ -97,7 +109,11 @@ MyOpenCV/
 | --- | --- | --- |
 | 核心类型与内存 | 类型编码、几何类型、`MYCV_ASSERT`、`makeBuffer` | 64 字节对齐分配 |
 | 矩阵与转换 | `Mat`、`create`、`clone`、`roi`、`convertTo`、`saturate_cast` | 同尺寸同类型复用内存，ROI 共享存储，七种深度互转 |
-| 逐元素运算 | `add`、`subtract`、`multiply` | 七种深度，逐通道运算，支持原地写入和重叠 ROI |
+| 逐元素运算 | `add`、`subtract`、`multiply`、`divide`、`absdiff`、`addWeighted` | 七种深度，逐通道运算，支持原地写入和重叠 ROI |
+| 统计 | `sum`、`mean`、`minMaxLoc`、`norm` | 逐通道统计、极值位置及范数 |
+| 通道 | `split`、`merge`、`extractChannel` | 七种深度、非连续 ROI |
+| 数学函数 | `sqrt`、`pow`、`exp`、`log` | 32F、64F，逐通道 |
+| 线性代数 | `determinant`、`solve`、`invert`、`lu`、`qr`、`svd` | 单通道 32F、64F |
 | 矩阵乘法 | `A * B`、`gemm` | 32F、64F 实数和复数矩阵，支持转置、加权和累加 |
 | 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
 | 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
@@ -156,7 +172,16 @@ void example() {
 - `setTo` 和 `copyTo` 接受同尺寸 8U 掩膜，非零表示选中。单通道掩膜选择整个像素，同通道数掩膜逐通道选择。`copyTo` 新分配时将未选中位置清零，复用输出时保留原值。
 - `Matx<T, M, N>` 按行存储，用 `m(i, j)` 访问。`Vec<T, N>` 是单列矩阵，用 `v[i]` 访问。提供 `Vec3b`、`Vec3f`、`Vec3d`、`Matx33d` 和 `Matx44d`。
 
-### 逐元素加减乘
+### 矩阵布局与拼接
+
+| 函数 | 用途 | 示例 |
+| --- | --- | --- |
+| `transpose(A)` 或 `A.t()` | 交换行列，得到独立矩阵 | 2×3 转为 3×2 |
+| `hconcat(A,B)` | 将同类型、等高的矩阵左右拼接 | 2×3 和 2×4 拼成 2×7 |
+| `vconcat(A,B)` | 将同类型、等宽的矩阵上下拼接 | 2×3 和 4×3 拼成 6×3 |
+| `repeat(A,ny,nx)` | 纵向重复 ny 次，横向重复 nx 次 | 对 2×3 矩阵调用 `repeat(A,2,3)` 得到 4×9 |
+
+### 逐元素运算
 
 两个输入矩阵须非空，尺寸、深度和通道数相同。结果保持输入类型。每个函数都可以返回新矩阵，也可以写入指定的 `dst`。
 
@@ -168,7 +193,109 @@ auto diff = mycv::subtract(a, b);  // 按 a - b 计算，每个元素为 1.5
 mycv::multiply(diff, b, diff);     // 对应元素相乘，原地写回 0.75
 ```
 
-`multiply` 计算 Hadamard 积，各通道独立相乘。8 位和 16 位整数结果饱和到类型范围，32S 按 32 位回绕，32F 和 64F 按各自精度计算。需要保留负差值时，可先将两个无符号输入转换为合适的有符号或浮点类型。
+下表用 x、y 表示两个输入在同一位置、同一通道上的值。公式给出写回目标类型前的计算结果。
+
+| 函数 | 计算 | 典型用途 |
+| --- | --- | --- |
+| `add(a,b)` | x + y | 叠加两幅图像的亮度 |
+| `subtract(a,b)` | x − y | 扣除背景，保留变化方向时需选用有符号或浮点类型 |
+| `multiply(a,b)` | x × y | 用每个像素自己的权重缩放亮度，矩阵积另用 `a * b` |
+| `absdiff(a,b)` | abs(x − y) | 比较相邻帧，亮度增加和降低都计入变化量 |
+| `divide(a,b,scale)` | scale × x / y，默认 scale 为 1 | 按参考图归一化，整数除零得到 0，浮点除零遵循 IEEE 754 |
+| `addWeighted(a,alpha,b,beta,gamma)` | alpha × x + beta × y + gamma | 混合图像并加上亮度偏移量 gamma |
+
+前四项对 8/16 位整数做饱和处理，32S 回绕，浮点数按原精度计算。后两项使用双精度计算，整数结果舍入并饱和，包括 32S。例如对 8U 的 10 和 30，`subtract` 得到 0，`absdiff` 得到 20。若要得到 −20，可先把两幅图都转为 16S。
+
+### 通道与统计
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void inspect(const mycv::Mat &bgr) {
+    auto planes = mycv::split(bgr);
+    auto restored = mycv::merge(planes);
+    auto green = mycv::extractChannel(restored, 1);
+    auto average = mycv::mean(green)[0];
+    double low, high;
+    mycv::Point darkest, brightest;
+    mycv::minMaxLoc(green, &low, &high, &darkest, &brightest);
+    auto error = mycv::norm(bgr, restored, mycv::NORM_INF);
+}
+```
+
+| 函数 | 用途与结果 |
+| --- | --- |
+| `split(src)` | 拆成独立的单通道矩阵，BGR 图像按蓝、绿、红的顺序返回 |
+| `merge(planes)` | 按顺序合并同尺寸、同深度的矩阵，输出通道数等于输入通道数之和 |
+| `extractChannel(src,k)` | 只复制所需通道，编号从 0 开始 |
+| `sum(src)` | 每个通道分别求和。用 0/255 掩膜的总和除以 255 可得到选中像素数 |
+| `mean(src)` | 每通道总和除以像素数。和 `sum` 一样，支持 1～4 通道，返回 `Scalar` |
+| `minMaxLoc(src,...)` | 查询单通道极值及其 (列, 行) 坐标。并列时返回逐行扫描的第一个位置，不需要的输出可传 `nullptr` |
+| `norm(src,kind)` | 将所有通道的数值一起计算范数，用于衡量矩阵整体大小 |
+| `norm(a,b,kind)` | 直接计算两矩阵之差的范数，先转为双精度再相减，避免无符号差值被截为 0 |
+
+例如两个位置的误差分别为 −3 和 4。`NORM_INF` 取最大绝对误差，结果为 4。`NORM_L1` 累加绝对值，结果为 7。默认的 `NORM_L2` 对平方和开根号，结果为 5。比较图像是否逐像素一致时，可以检查 `norm(a,b,NORM_INF) == 0`。
+
+### 数学函数
+
+[mathfuncs.hpp](include/mycv/core/mathfuncs.hpp) 中的四个函数对每个位置的每个通道独立运算。输入须为非空 32F 或 64F 矩阵，输出保持原尺寸、通道数和深度。可直接返回新矩阵，也可传入 `dst` 原地写回。8U 图像可先用 `src.convertTo(mycv::DEPTH_32F, 1.0 / 255)` 转到 [0, 1]。
+
+| 函数 | 对单个值 x 的计算 | 什么时候用 | 数值示例 |
+| --- | --- | --- | --- |
+| `sqrt(src)` | 算术平方根 √x | 从梯度平方和求幅值 | 9 得到 3，−4 得到 NaN |
+| `pow(src,power)` | 整数指数计算 x 的幂，非整数指数先取 x 的绝对值 | 平方、立方，或对归一化图像做幂律变换 | −4 的三次幂为 −64，指数 0.5 时得到 2 |
+| `exp(src)` | 自然指数 eˣ | 将自然对数域的值还原到正数尺度，或计算指数衰减权重 | 0 得到 1，1 约为 2.71828 |
+| `log(src)` | 绝对值的自然对数 ln(abs(x)) | 压缩跨越多个数量级的幅值 | 1 和 −1 都得到 0，0 得到负无穷 |
+
+**负数输入要特别留意**。`sqrt(src)` 与 `pow(src,0.5)` 对负数的处理不同。`log` 会丢失符号，因此 `exp(log(src))` 对有限非零输入近似还原的是绝对值。要对含零的非负图像做对数压缩，可以先给每个元素加 1。
+
+下面用两个方向的梯度计算幅值。`spatialGradient` 输出 16S，先转为浮点数可避免平方和在整数运算中饱和。
+
+```cpp
+#include <mycv/mycv.hpp>
+
+mycv::Mat gradientMagnitude(const mycv::Mat &gray) {
+    mycv::Mat dx, dy;
+    mycv::spatialGradient(gray, dx, dy);  // 输入为 U8C1
+    auto gx = dx.convertTo(mycv::DEPTH_32F);
+    auto gy = dy.convertTo(mycv::DEPTH_32F);
+    auto squares = mycv::add(mycv::pow(gx, 2), mycv::pow(gy, 2));
+    return mycv::sqrt(squares);
+}
+```
+
+### 方程求解与矩阵分解
+
+| 函数 | 解决的问题 |
+| --- | --- |
+| `determinant(A)` | 求方阵行列式，绝对值表示线性变换对体积的缩放倍数，符号反映方向是否翻转 |
+| `solve(A,B,X)` | 已知系数和右端项，求解 `A*X=B`。只需要 X 时可直接求解 |
+| `invert(A)` | 求满足 `A*inverse=I` 的逆矩阵，例如反向应用可逆线性变换 |
+| `lu(A,L,U,P)` | 将置换后的方阵分解为下三角和上三角矩阵，便于分步求解或计算行列式 |
+| `qr(A,Q,R)` | 提取正交归一的列向量，利用 R 表示原矩阵各列在这些方向上的坐标 |
+| `svd(A,w,U,Vt)` | 按奇异值大小排列输入与输出方向，可用来估计数值秩或构造低秩近似 |
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void solveExample() {
+    mycv::Mat a = mycv::Mat::eye(3, 3, mycv::F64C1);
+    a.at<double>(0, 1) = 2;
+    mycv::Mat b(3, 1, mycv::F64C1, 1), x;
+    if (mycv::solve(a, b, x)) {
+        double residual = mycv::norm(a * x, b);
+    }
+    mycv::Mat q, r, w, u, vt;
+    mycv::qr(a, q, r);
+    mycv::svd(a, w, u, vt);
+}
+```
+
+[线性代数实现](src/core/linalg.cpp) 接受单通道 32F 或 64F 实数矩阵，内部使用双精度。多输出分解要求不同的输出对象，并为各结果分配独立存储。
+
+- `lu(A,L,U,P)` 使用部分选主元，满足 `P*A = L*U`。`determinant`、`solve` 和 `invert` 共用 LU 消元，要求 A 为方阵。`solve` 支持多列右端项。遇到零主元时，行列式为零，`lu`、`solve`、`invert(A,dst)` 返回 false 并保留输出，`invert(A)` 抛出异常。零主元检查无法判断病态程度。
+- `qr` 使用 Householder 反射。设 `A` 为 m×n、`r = min(m,n)`，则 `A = Q*R`，Q 为 m×r，R 为 r×n。
+- `svd` 使用单边 Jacobi 旋转，满足 `A = U*diag(w)*Vt`。U 为 m×r，Vt 为 r×n，w 为降序的 r×1 奇异值列。小于等于最大奇异值乘以 `max(m,n) * epsilon(double)` 的值按零处理。最多扫描 100 轮，未收敛时抛出异常。
 
 ### 矩阵乘法
 
@@ -196,7 +323,7 @@ void exampleGemm() {
 
 GEMM 定义了要计算的矩阵表达式。同一个 GEMM 接口可以根据矩阵形状、数据类型和硬件选择不同算法。以 `A[m×k] * B[k×n]` 为例，经典算法需要 `mkn` 次标量乘法。调整循环顺序和分块主要减少数据搬运，Strassen 则减少乘法次数。
 
-**（2026.12.29）MyOpenCV 当前使用经典三重循环**。[gemmImpl](src/core/gemm.cpp) 按 `i → k → j` 的顺序计算。下面用实数矩阵的第 `i` 行说明，省略加权和写回。
+**MyOpenCV 的基础实现使用经典三重循环**。[gemmImpl](src/core/gemm.cpp) 按 `i → k → j` 的顺序计算。下面用实数矩阵的第 `i` 行说明，省略加权和写回。
 
 ```cpp
 // A 和 B 为 F32C1，i 是当前输出行号
@@ -209,7 +336,7 @@ for (int k = 0; k < A.cols; ++k) {
 }
 ```
 
-按 `i → j → k` 逐个计算点积时，内层沿 B 的一列跨行读取。交换后两层循环后，每次取出 A 的一个值，乘以 B 的一整行并累加。这样 B 和 `sum` 都按地址连续访问。当前实现用 `double` 累加一行，时间复杂度为 `O(mkn)`，行缓冲占用 `O(n)` 空间。显式转置和重叠输出还会使用临时矩阵。
+按 `i → j → k` 逐个计算点积时，内层沿 B 的一列跨行读取。交换后两层循环后，每次取出 A 的一个值，乘以 B 的一整行并累加。这样 B 和 `sum` 都按地址连续访问。基础实现用 `double` 累加一行，时间复杂度为 `O(mkn)`，行缓冲占用 `O(n)` 空间。显式转置和重叠输出还会使用临时矩阵。
 
 | 方法 | 核心做法 | 适用场景与代价 |
 | --- | --- | --- |
@@ -219,7 +346,9 @@ for (int k = 0; k < A.cols; ++k) {
 | Strassen 分治 | 把两个方阵各分成四块，用 7 次子矩阵乘法和额外加减法代替常规的 8 次乘法。递归到底时复杂度为 `O(n^(log₂ 7)) ≈ O(n^2.807)` | 大型稠密方阵可尝试有限层递归，再交给常规 GEMM。需权衡额外访存、加减法和舍入误差。[快速矩阵乘法的实现与评估](https://www.cs.utexas.edu/~flame/BLISRetreat2017/slides/Jianyu_BLIS_Retreat_2017.pdf) |
 | 稀疏矩阵乘法 | 按 CSR 等格式记录非零值及其位置。SpMM 计算稀疏矩阵乘稠密矩阵，SpGEMM 处理两个稀疏矩阵相乘 | 适合含大量零的矩阵。性能取决于非零元素分布和结果稀疏度。[NVIDIA cuSPARSE 文档](https://docs.nvidia.com/cuda/pdf/CUSPARSE_Library.pdf) |
 
-表中各项供后续优化参考，当前 `mycv::gemm` 尚未实现这些专用路径。比较性能时应分别测试小方阵、大方阵和长宽差异明显的矩阵，固定线程数与数据类型，并对照 [OpenCV 对拍测试](tests/compare/gemm.cpp) 检查数值误差。
+**实数矩阵的分块实现** 使用 8×256 的双精度累加块，内层按列计算，启用 OpenMP 时使用 `omp simd`。若 m < 8、k < 32 或 n < 64，直接走基础实现。其余情况在 OpenMP 可用、至少两个行块且 mkn ≥ 2,000,000 时最多使用 4 个线程。串行时若 B 的元素总量不超过 1 MiB，仍使用基础实现。复数矩阵沿用逐行算法。尚未实现打包、GPU、Strassen 或稀疏矩阵路径。
+
+比较性能时应分别测试小方阵、大方阵和长宽差异明显的矩阵，固定线程数与数据类型，并对照 [OpenCV 对拍测试](tests/compare/gemm.cpp) 检查数值误差。
 
 ## 输出复用与滤波深度
 
@@ -252,7 +381,7 @@ cd build && ctest --output-on-failure
 - 支持 SSE2 的目标自动启用灰度形态学向量化。OpenMP 可用时，灰度转换、缩放和阈值处理在输出达到 524288 像素时最多用四个线程。可用 `-DMYCV_OPENMP=OFF` 关闭。
 - `test_pipeline` 检查复用、交叠 ROI、转换、边界与滤波深度。`test_regressions` 覆盖单行单列、非法深度和 JPEG 失败路径。
 - `test_mat` 只依赖本库，测 Mat 自身行为
-- 安装 OpenCV 后，`test_compare_opencv` 目标构建七个独立的对拍程序。运行 `ctest --test-dir build -R test_compare_opencv` 执行全部对拍。
+- 安装 OpenCV 后，`test_compare_opencv` 目标构建各模块的独立对拍程序。运行 `ctest --test-dir build -R test_compare_opencv` 执行全部对拍。
 
 性能基准单独编，不进 ctest：
 
@@ -348,15 +477,28 @@ Mat resize(const Mat& src, Size dstSize, int interpolation = INTER_LINEAR);
 Mat threshold(const Mat& src, double thresh, double maxval, int type);
 ```
 
-目前支持五种 type：`BINARY` / `BINARY_INV` / `TRUNC` / `TOZERO` / `TOZERO_INV`，枚举值和 OpenCV 相同（0~4）。
+对 8U 图像的每个通道独立比较。设 x 为输入值，t 为向下取整的阈值，M 为舍入并限制到 0～255 的 `maxval`。等于阈值时走右侧分支。
 
-- 比较用 `>` （不用 `>=`）：等于阈值的像素归到暗的一侧（踩坑了。。。）
-- `thresh` 用 `floor`，`maxval` 用 `nearbyint`，然后 clamp 到 0..255。两个参数取整方式不同，（抄袭 OpenCV 的处理方式。。。）
-- TRUNC 是 `min(v, t)` 之后必须饱和：`t = -1` 时 `min(v,-1) = -1`，直接赋给 `uint8_t` 会变成 255
-- 逐行读写，支持非连续 ROI 和预分配输出。
-- 像素值先提成 `int v`，所有分支在 `int` 域算完，最后一次性转回 `uint8_t`
+| 模式 | 用途 | x > t | x ≤ t |
+| --- | --- | --- | --- |
+| `THRESH_BINARY` | 提取亮区域 | M | 0 |
+| `THRESH_BINARY_INV` | 提取暗区域 | 0 | M |
+| `THRESH_TRUNC` | 限制最大亮度 | t 饱和到 0～255 | x |
+| `THRESH_TOZERO` | 保留亮区域的原始强度 | x | 0 |
+| `THRESH_TOZERO_INV` | 保留暗区域的原始强度 | 0 | x |
 
 测试：7 个阈值 × 5 种 type + 6 个 maxval + ROI 输入，**全部零差异**。
+
+## imgproc — 滤波函数选择
+
+| 希望得到的结果 | 函数 | 计算方式 |
+| --- | --- | --- |
+| 平滑局部波动 | `blur`、`gaussianBlur` | 前者对邻域取均值，后者赋予中心附近更大的权重 |
+| 去除孤立亮点和暗点 | `medianBlur` | 逐通道取邻域中值 |
+| 观察某一方向的亮度变化 | `sobel`、`scharr` | 使用不同的 3×3 核近似一阶导数，选择 16S 或浮点输出可保留方向符号 |
+| 同时获取水平、垂直梯度 | `spatialGradient` | 单次遍历计算两个 16S 梯度分量，见[梯度幅值示例](#数学函数) |
+| 观察亮度变化率的变化 | `laplacian` | 计算水平与垂直二阶导数之和 |
+| 使用自定义权重 | `filter2D`、`convolve2D`、`sepFilter2D` | 前两者做二维互相关，核不翻转。可分离的核可以用第三个函数沿两个方向依次处理 |
 
 ## imgproc — filter：convolve2D
 
@@ -431,7 +573,7 @@ void spatialGradient(const Mat &src, Mat &dx, Mat &dy); // 输出 S16C1
 三个小核导数。前两个走 `convolve2D`，`spatialGradient` 单独展开。
 
 - **Scharr 核** `[-3,0,3;-10,0,10;-3,0,3]`（一维 `[3,10,3]` 和 `[-1,0,1]` 的外积），方向精度比 Sobel 高。核和仍是 0、不归一化，8U 输出照样饱和
-- **Laplacian 的两个核**：`ksize=1` 是四邻域 `[0,1,0;1,-4,1;0,1,0]`，`ksize=3` 是八邻域 `[2,0,2;0,-8,0;2,0,2]`（= `[1,2,1]^T ⊗ [1,-2,1]`）。二阶核不能拆成两趟一维
+- **Laplacian 的两个核** 都计算两个方向的二阶导数之和。`ksize=1` 使用上下左右四个邻点，核为 `[0,1,0;1,-4,1;0,1,0]`。`ksize=3` 使用四个对角邻点，核为 `[2,0,2;0,-8,0;2,0,2]`。
 - **`spatialGradient` 输出 `S16C1`**：16 位装得下 ±1020，**不饱和**，一次计算两个方向。输出前先 `create(H, W, S16C1)`，不能复用一个 U8 的 dst
 - `spatialGradient` 只支持 U8C1（OpenCV 同样如此），多通道抛异常
 

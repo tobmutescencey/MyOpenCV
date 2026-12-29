@@ -12,7 +12,8 @@
 #include <vector>
 namespace mycv {
 namespace {
-// 权重精度 11 位，抄袭 OpenCV 的 INTER_RESIZE_COEF_BITS 。。。
+// 每个方向的两个权重之和为 2^11。双线性插值先横向、再纵向加权，
+// 最后统一除以 2^22 并舍入，避免在中间步骤丢失精度。
 constexpr int COEF_BITS = 11;
 constexpr int COEF_SCALE = 1 << COEF_BITS; // 2048
 constexpr int ACC_SHIFT = COEF_BITS * 2; // 22

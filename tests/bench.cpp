@@ -7,11 +7,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <random>
+#include <string>
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 
-#include <mycv/core/mat.hpp>
+#include <mycv/core/linalg.hpp>
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
@@ -93,5 +94,14 @@ int main() {
     row("erode 3x3", tErode, cErode);
     row("resize 0.5x", tResize, cResize);
     std::printf("%-26s %8.3f %8s\n", "dilate 5x5 ellipse", tDilate, "-");
+    std::printf("\nGEMM 32F 方阵，复用输出，单位 ms\n");
+    for (int n : {64, 256, 512}) {
+        mycv::Mat a(n, n, mycv::F32C1, 1), b(n, n, mycv::F32C1, 0.5), dst;
+        cv::Mat left(n, n, CV_32F, a.data), right(n, n, CV_32F, b.data), out;
+        const int reps = n == 64 ? 200 : n == 256 ? 10 : 4;
+        double mine = timeMs([&] { mycv::gemm(a, b, dst); }, reps);
+        double ref = timeMs([&] { cv::gemm(left, right, 1, cv::Mat(), 0, out); }, reps);
+        row(std::to_string(n).c_str(), mine, ref);
+    }
     return 0;
 }

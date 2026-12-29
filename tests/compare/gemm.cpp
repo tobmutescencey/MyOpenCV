@@ -14,6 +14,12 @@ int main() {
         cv::Mat expected = cvView(a) * cvView(b);
         CHECK(maxDiff(a * b, expected) <= tolerance);
 
+        if (mycv::channels(type) == 1) {
+            // 行列均有尾块，且工作量足以走 OpenMP 并行路径。
+            const auto x = randomRoi(137, 129), y = randomRoi(129, 267), z = randomRoi(137, 267);
+            cv::gemm(cvView(x), cvView(y), 0.75, cvView(z), -0.5, expected);
+            CHECK(maxDiff(mycv::gemm(x, y, 0.75, z, -0.5), expected) <= tolerance);
+        }
         for (int flags = 0; flags < 8; ++flags) {
             const mycv::Mat left = flags & mycv::GEMM_1_T ? a.t() : a;
             const mycv::Mat right = flags & mycv::GEMM_2_T ? b.t() : b;

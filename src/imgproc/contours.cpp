@@ -211,7 +211,9 @@ RotatedRect minAreaRect(const std::vector<Point> &contour) {
     double bestMinU = 0, bestMaxU = 0, bestMinV = 0, bestMaxV = 0;
 
     const std::size_t n = hull.size();
-    // 旋转卡壳。首条边扫描确定支撑点，随后每个支撑点只沿凸包前进。
+    // 将凸包投影到边方向 u 和法线 v，两个投影区间的长度之积就是面积。
+    // 当前边确定 minV，另外三个极值由支撑点给出。边按凸包顺序旋转时，
+    // 每个支撑点只需沿同一方向前进一圈，全部候选框合计 O(h)。
     size_t left = 0, right = 0, top = 0;
     auto support = [&](size_t &index, double x, double y, bool initial) {
         auto dot = [&](size_t k) { return hull[k].x * x + hull[k].y * y; };

@@ -61,6 +61,9 @@ static void testInvalid() {
 }
 
 int main() {
+    // 验证分块的最后一行和最后一列，覆盖无 OpenCV 的构建。
+    Mat blocked = Mat(17, 1021, F32C1, 2) * Mat(1021, 257, F32C1, 0.5);
+    CHECK(blocked.at<float>(16, 256) == 1021);
     testProduct();
     testOverlap();
     testComplex();

@@ -3,10 +3,10 @@
 #include <mycv/core/mat.hpp>
 
 namespace mycv {
-// code 值照抄 OpenCV，以后写适配层能直接传
+// 颜色转换枚举值与 OpenCV 对齐。
 enum ColorCode { COLOR_BGR2GRAY = 6 };
 
-// 只支持 U8C3 -> U8C1。其他 code / 类型抛异常
+// 将 BGR 三通道按亮度权重合成为灰度图，仅支持 U8C3 到 U8C1。
 Mat cvtColor(const Mat &src, int code);
 void cvtColor(const Mat &input, Mat &dst, int code);
 

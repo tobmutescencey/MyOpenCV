@@ -39,6 +39,9 @@ template <class F> void outputDepth(int depth, F fn) {
         throw std::invalid_argument("Unsupported filter output depth");
     }
 }
+
+// 高度为 h 的滑动窗口只保留 h 行水平滤波结果。逻辑行 y 和 y+h 共用槽位，
+// 覆盖之前要先用完旧行。中间存储从整幅图缩小到 O(width * h)。
 template <class T> class RowRing {
     size_t width, count;
     std::vector<T> rows;

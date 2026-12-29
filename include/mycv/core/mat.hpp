@@ -27,8 +27,11 @@ struct Mat {
     Mat colRange(Range r) const { return colRange(r.start, r.end); }
     Mat row(int i) const { return roi({0, i, cols, 1}); }
     Mat col(int i) const { return roi({i, 0, 1, rows}); }
+    // 返回对角线列视图，正偏移取主对角线上方，负偏移取下方。
     Mat diag(int offset = 0) const;
+    // 共享数据，重新解释通道数和行数。参数为 0 表示保留原值，改变行数要求连续。
     Mat reshape(int cn, int newRows = 0) const;
+    // 返回独立的转置矩阵。
     Mat t() const;
     Mat(const Mat &) = default;
     Mat &operator=(const Mat &) = default;
@@ -48,7 +51,8 @@ struct Mat {
         return rows == 1 || step == static_cast<size_t>(cols) * elemSize(type);
     } // 判断是否连续：连续内存能够当作一维数组使用，卷积时可以直接跑指针，不用操心行尾
 
-    // 模板访问器
+    // ptr<T> 返回第 r 行首地址。at<T> 的列索引以 T 为单位，调用者负责类型和列边界。
+    // 例如 U8C3 用 at<Vec3b>(r,x) 取像素，用 at<uint8_t>(r,3*x+k) 取通道。
     uint8_t *ptr(int r);
     const uint8_t *ptr(int r) const;
 
