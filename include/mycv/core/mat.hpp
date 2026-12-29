@@ -70,4 +70,7 @@ struct Mat {
     void release(); // 清空，owner 计数减一
 };
 
+// 矩阵乘法，要求 a.cols == b.rows。支持同类型的浮点实矩阵或复矩阵。
+Mat operator*(const Mat &a, const Mat &b);
+
 } // namespace mycv

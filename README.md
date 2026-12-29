@@ -20,6 +20,8 @@ MyOpenCV/
 │   │   ├── memory.hpp           对齐内存分配
 │   │   ├── saturate.hpp         饱和转换
 │   │   ├── matx.hpp             固定尺寸矩阵与向量
+│   │   ├── arithm.hpp           逐元素加减乘
+│   │   ├── linalg.hpp           通用矩阵乘法 gemm
 │   │   ├── matrix_ops.hpp       转置、拼接与平铺
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── imgproc/
@@ -38,6 +40,8 @@ MyOpenCV/
 │   ├── core/
 │   │   ├── mat.cpp              Mat 生命周期与视图管理
 │   │   ├── copy.cpp             初始化、填充与掩膜复制
+│   │   ├── arithm.cpp           逐元素加减乘
+│   │   ├── gemm.cpp             实数和复数矩阵乘法
 │   │   ├── matrix_ops.cpp       转置、拼接与平铺
 │   │   ├── depth.hpp            深度分发
 │   │   ├── convert.cpp          数据深度与数值转换
@@ -59,10 +63,14 @@ MyOpenCV/
 │   ├── CMakeLists.txt           单元测试、可选对拍与基准配置
 │   ├── test_utils.hpp           公共断言、异常检查与随机图像
 │   ├── test_matrix.cpp          矩阵视图、掩膜与重叠内存
+│   ├── test_arithm.cpp          逐元素运算、数值边界与重叠视图
+│   ├── test_gemm.cpp            矩阵乘法、转置与重叠视图
 │   ├── test_mat.cpp             Mat 行为、移动语义与内存复用
 │   ├── test_regressions.cpp     边界尺寸、类型与 JPEG 回归测试
 │   ├── test_pipeline.cpp        输出复用、重叠 ROI、转换与滤波测试
 │   ├── compare/
+│   │   ├── arithm.cpp           逐元素加减乘对拍
+│   │   ├── gemm.cpp             矩阵乘法对拍
 │   │   ├── matrix.cpp           矩阵操作对拍
 │   │   ├── compare_utils.hpp    图像视图与最大绝对误差
 │   │   ├── image.cpp            图像读写、灰度转换与阈值处理
@@ -89,6 +97,8 @@ MyOpenCV/
 | --- | --- | --- |
 | 核心类型与内存 | 类型编码、几何类型、`MYCV_ASSERT`、`makeBuffer` | 64 字节对齐分配 |
 | 矩阵与转换 | `Mat`、`create`、`clone`、`roi`、`convertTo`、`saturate_cast` | 同尺寸同类型复用内存，ROI 共享存储，七种深度互转 |
+| 逐元素运算 | `add`、`subtract`、`multiply` | 七种深度，逐通道运算，支持原地写入和重叠 ROI |
+| 矩阵乘法 | `A * B`、`gemm` | 32F、64F 实数和复数矩阵，支持转置、加权和累加 |
 | 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
 | 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
 | 阈值处理 | `threshold` | 五种固定阈值模式 |
@@ -145,6 +155,71 @@ void example() {
 - `row`、`col`、`rowRange`、`colRange`、`diag` 和 `reshape` 返回共享视图。区间左闭右开。改变行数需要连续存储，非连续 ROI 可先调用 `clone()`。转置 `t()` 生成独立矩阵。
 - `setTo` 和 `copyTo` 接受同尺寸 8U 掩膜，非零表示选中。单通道掩膜选择整个像素，同通道数掩膜逐通道选择。`copyTo` 新分配时将未选中位置清零，复用输出时保留原值。
 - `Matx<T, M, N>` 按行存储，用 `m(i, j)` 访问。`Vec<T, N>` 是单列矩阵，用 `v[i]` 访问。提供 `Vec3b`、`Vec3f`、`Vec3d`、`Matx33d` 和 `Matx44d`。
+
+### 逐元素加减乘
+
+两个输入矩阵须非空，尺寸、深度和通道数相同。结果保持输入类型。每个函数都可以返回新矩阵，也可以写入指定的 `dst`。
+
+```cpp
+mycv::Mat a(2, 3, mycv::F32C1, 2.0);
+mycv::Mat b(2, 3, mycv::F32C1, 0.5);
+auto sum = mycv::add(a, b);        // 每个元素为 2.5
+auto diff = mycv::subtract(a, b);  // 按 a - b 计算，每个元素为 1.5
+mycv::multiply(diff, b, diff);     // 对应元素相乘，原地写回 0.75
+```
+
+`multiply` 计算 Hadamard 积，各通道独立相乘。8 位和 16 位整数结果饱和到类型范围，32S 按 32 位回绕，32F 和 64F 按各自精度计算。需要保留负差值时，可先将两个无符号输入转换为合适的有符号或浮点类型。
+
+### 矩阵乘法
+
+对 `Mat` 使用 `A * B` 或 `mycv::gemm(A, B)` 计算矩阵积。左矩阵的列数必须等于右矩阵的行数，`m × k` 乘 `k × n` 得到 `m × n`。结果中每个元素是左矩阵的一行与右矩阵的一列对应相乘后求和的结果。
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void exampleGemm() {
+    mycv::Mat a(2, 3, mycv::F32C1, 2.0);
+    mycv::Mat b(3, 4, mycv::F32C1, 0.5);
+    mycv::Mat product = a * b;            // 2 × 4，每个元素为 3
+    mycv::Mat dst;
+    mycv::gemm(a, b, dst);                // 写入已有的 Mat
+    mycv::gemm(a, b, 2, product, 1, dst); // 2 * (a * b) + product
+    auto gram = a.t() * a;                // 3 × 3
+}
+```
+
+- 各输入类型须相同。实数矩阵用 `F32C1` 或 `F64C1`，复数矩阵用 `F32C2` 或 `F64C2`，两个通道依次存放实部、虚部。整数矩阵可先调用 `convertTo(DEPTH_32F)` 或 `convertTo(DEPTH_64F)`。
+- `gemm(A, B, alpha, C, beta, dst, flags)` 计算 `alpha * A * B + beta * C`。可用按位或组合 `GEMM_1_T`、`GEMM_2_T`、`GEMM_3_T`，分别对 A、B、C 做普通转置。复数转置保留虚部符号。C 为空或 beta 为零时忽略加数。
+- `A * B` 直接返回计算完成的 `Mat`。输出与输入共享存储时，`gemm` 先计算临时结果再写回，支持原地运算和重叠 ROI。
+
+#### 学习笔记：现代矩阵乘法常用算法与实现
+
+GEMM 定义了要计算的矩阵表达式。同一个 GEMM 接口可以根据矩阵形状、数据类型和硬件选择不同算法。以 `A[m×k] * B[k×n]` 为例，经典算法需要 `mkn` 次标量乘法。调整循环顺序和分块主要减少数据搬运，Strassen 则减少乘法次数。
+
+**（2026.12.29）MyOpenCV 当前使用经典三重循环**。[gemmImpl](src/core/gemm.cpp) 按 `i → k → j` 的顺序计算。下面用实数矩阵的第 `i` 行说明，省略加权和写回。
+
+```cpp
+// A 和 B 为 F32C1，i 是当前输出行号
+std::vector<double> sum(B.cols, 0.0);
+for (int k = 0; k < A.cols; ++k) {
+    const double a = A.at<float>(i, k);
+    const float *b = B.ptr<float>(k);
+    for (int j = 0; j < B.cols; ++j)
+        sum[j] += a * b[j];
+}
+```
+
+按 `i → j → k` 逐个计算点积时，内层沿 B 的一列跨行读取。交换后两层循环后，每次取出 A 的一个值，乘以 B 的一整行并累加。这样 B 和 `sum` 都按地址连续访问。当前实现用 `double` 累加一行，时间复杂度为 `O(mkn)`，行缓冲占用 `O(n)` 空间。显式转置和重叠输出还会使用临时矩阵。
+
+| 方法 | 核心做法 | 适用场景与代价 |
+| --- | --- | --- |
+| CPU 分块与打包（Blocking、Packing） | 沿三个维度分块，把反复使用的子矩阵重排成连续的小块，尽量留在各级缓存中 | 适合中大型稠密矩阵。小矩阵可能花更多时间打包数据。[BLIS 的分块与并行设计](https://www.cs.utexas.edu/~flame/pubs/blis3_ipdps14.pdf) |
+| 寄存器微内核（Microkernel） | 在寄存器中同时累加一个小输出块，利用 SIMD 和融合乘加指令（FMA），多个线程可分工计算不同输出块 | 常与 CPU 分块配合。块大小受向量宽度和寄存器数量限制 |
+| GPU 分层分块（Tiling） | 线程块协作加载子矩阵，在共享内存和寄存器中复用数据。支持的硬件和精度可用 Tensor Core 完成小块矩阵乘加 | 适合大矩阵或批量运算。若数据在 CPU 上，还要计入传输时间。[NVIDIA CUTLASS 实现说明](https://docs.nvidia.com/cutlass/4.8.1/media/docs/cpp/efficient_gemm.html) |
+| Strassen 分治 | 把两个方阵各分成四块，用 7 次子矩阵乘法和额外加减法代替常规的 8 次乘法。递归到底时复杂度为 `O(n^(log₂ 7)) ≈ O(n^2.807)` | 大型稠密方阵可尝试有限层递归，再交给常规 GEMM。需权衡额外访存、加减法和舍入误差。[快速矩阵乘法的实现与评估](https://www.cs.utexas.edu/~flame/BLISRetreat2017/slides/Jianyu_BLIS_Retreat_2017.pdf) |
+| 稀疏矩阵乘法 | 按 CSR 等格式记录非零值及其位置。SpMM 计算稀疏矩阵乘稠密矩阵，SpGEMM 处理两个稀疏矩阵相乘 | 适合含大量零的矩阵。性能取决于非零元素分布和结果稀疏度。[NVIDIA cuSPARSE 文档](https://docs.nvidia.com/cuda/pdf/CUSPARSE_Library.pdf) |
+
+表中各项供后续优化参考，当前 `mycv::gemm` 尚未实现这些专用路径。比较性能时应分别测试小方阵、大方阵和长宽差异明显的矩阵，固定线程数与数据类型，并对照 [OpenCV 对拍测试](tests/compare/gemm.cpp) 检查数值误差。
 
 ## 输出复用与滤波深度
 
