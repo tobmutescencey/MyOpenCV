@@ -30,7 +30,7 @@ MyOpenCV/
 │   ├── highgui/highgui.hpp      SDL2 窗口与键盘事件
 │   ├── imgproc/
 │   │   ├── color.hpp            BGR 转灰度
-│   │   ├── geom.hpp             双线性缩放
+│   │   ├── geom.hpp             缩放、仿射、透视和重映射
 │   │   ├── thresh.hpp           五种阈值处理
 │   │   ├── filter.hpp           边界处理、互相关、分离滤波、平滑与求导
 │   │   ├── morph.hpp            结构元素、腐蚀与膨胀
@@ -58,6 +58,7 @@ MyOpenCV/
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
+│   │   ├── warp.cpp             坐标变换与反向采样
 │   │   ├── geom.cpp
 │   │   ├── thresh.cpp
 │   │   ├── filter.cpp
@@ -92,6 +93,7 @@ MyOpenCV/
 │   │   ├── draw.cpp             绘图
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   └── edge.cpp             Canny
+│   ├── test_warp.cpp            几何变换与边界测试
 │   ├── test_highgui.cpp         模拟窗口与事件
 │   └── bench.cpp                可选性能基准
 ├── samples/
@@ -119,6 +121,7 @@ MyOpenCV/
 | 线性代数 | `determinant`、`solve`、`invert`、`lu`、`qr`、`svd` | 单通道 32F、64F |
 | 矩阵乘法 | `A * B`、`gemm` | 32F、64F 实数和复数矩阵，支持转置、加权和累加 |
 | 图像读写 | `imread`、`imwrite` | PGM（P5）、PPM（P6），检测到 libjpeg 时支持 JPEG |
+| 几何变换 | `warpAffine`、`warpPerspective`、`remap` | 最近邻、双线性插值 |
 | 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
 | 阈值处理 | `threshold` | 五种固定阈值模式 |
 | 边界处理 | `borderInterpolate`、`copyMakeBorder` | `BORDER_REPLICATE`、`BORDER_REFLECT_101` |
@@ -505,6 +508,28 @@ gray = (b*3735 + g*19235 + r*9798 + 16384) >> 15
 
 测试：`test_compare_opencv_image` 的文件对拍、640×480 随机图、ROI 输入、五个边界色，**全部零容差**。
 
+## imgproc — 几何变换
+
+```cpp
+// 绕图像中心逆时针旋转 20 度，保持原画布大小，超出画布的部分会裁掉。
+mycv::Point2f center{(src.cols - 1) * 0.5f, (src.rows - 1) * 0.5f};
+auto matrix = mycv::getRotationMatrix2D(center, 20, 1.0);
+auto rotated = mycv::warpAffine(src, matrix, {src.cols, src.rows});
+```
+
+| 接口 | 输入与结果 |
+|---|---|
+| `getRotationMatrix2D(center, angle, scale)` | 角度单位为度，返回 2×3 双精度矩阵 |
+| `getAffineTransform(src, dst)` | 两组 `Point2f[3]` 对应点，返回 2×3 双精度矩阵 |
+| `getPerspectiveTransform(src, dst)` | 两组 `Point2f[4]` 对应点，返回右下角为 1 的 3×3 双精度矩阵 |
+| `warpAffine`、`warpPerspective` | 接受单通道浮点矩阵和输出尺寸。默认对正向矩阵求逆，已有逆矩阵时传 `INTER_LINEAR \| WARP_INVERSE_MAP` |
+| `remap(src, mapX, mapY)` | 两张等大的 F32C1 坐标表给出每个目标像素对应的源图 x、y，输出尺寸与表相同 |
+
+三个采样接口支持 U8C1 和 U8C3，均可在 src 后传入输出 Mat，支持原地操作和重叠 ROI。
+可选最近邻或双线性插值（默认，每轴 32 档），边界可选常量（默认黑色）、复制或 REFLECT_101。
+常量边界仅用于这些采样接口。投影分母为零、坐标非有限或绝对值达到 2^52 时使用填充值。
+点集求解依赖 LU，遇到零主元抛出异常，近退化点集的结果可能不稳定。
+
 ## imgproc — resize
 
 ```cpp
@@ -718,6 +743,7 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 | 功能 | MyOpenCV 支持范围 | 对拍通过条件 |
 |---|---|---|
 | `cvtColor`、`threshold` | BGR 转灰度、五种固定阈值模式 | 像素误差为 0 |
+| `warpAffine`、`warpPerspective`、`remap` | 两种插值、三种边界模式 | 对拍样例最大绝对误差 ≤ 1 |
 | `resize` | 仅双线性插值 | 缩放误差 ≤ 1，原尺寸误差为 0 |
 | `filter2D`、`convolve2D` | 8U 输入、F32C1 核，按互相关计算。ROI 使用自身边界 | 通过 `convolve2D` 与 `cv::filter2D` 对拍，8U 输出误差为 0 |
 | `sepFilter2D` | 两个 F32C1 一维核 | 使用 Sobel 水平求导核与 `cv::Sobel` 对拍，16S、32F、64F 输出误差为 0 |

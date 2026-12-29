@@ -29,6 +29,7 @@ add_library(mycv STATIC
   # Imgproc
   src/imgproc/color.cpp
   src/imgproc/geom.cpp
+  src/imgproc/warp.cpp
   src/imgproc/thresh.cpp
   src/imgproc/filter.cpp
   src/imgproc/morph.cpp

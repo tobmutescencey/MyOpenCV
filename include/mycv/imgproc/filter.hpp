@@ -4,7 +4,7 @@
 #include <mycv/core/types.hpp>
 
 namespace mycv {
-enum BorderType { BORDER_REPLICATE = 1, BORDER_REFLECT_101 = 4 };
+enum BorderType { BORDER_CONSTANT = 0, BORDER_REPLICATE = 1, BORDER_REFLECT_101 = 4 };
 
 // 将越界坐标映射回长度为 length 的轴。REPLICATE 复制端点，REFLECT_101 镜像且不重复端点。
 int borderInterpolate(int64_t p, int length, BorderType border);
