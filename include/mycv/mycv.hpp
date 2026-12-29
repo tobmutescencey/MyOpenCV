@@ -25,3 +25,4 @@
 #include <mycv/io/video.hpp>
 #include <mycv/highgui/highgui.hpp>
 #include <mycv/video/tracking.hpp>
+#include <mycv/video/stabilizer.hpp>

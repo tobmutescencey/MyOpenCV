@@ -29,7 +29,9 @@ MyOpenCV/
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
 │   ├── highgui/
 |   |   └──highgui.hpp           SDL2 窗口与键盘事件
-│   ├── video/tracking.hpp       图像金字塔与稀疏光流
+│   ├── video/
+|   |   ├── stabilizer.hpp       全局运动估计与视频防抖
+│   |   └── tracking.hpp         图像金字塔与稀疏光流
 │   ├── calib3d/camera.hpp       相机模型、去畸变和位姿接口
 │   ├── features2d/
 |   |   └──features2d.hpp        二进制特征与匹配
@@ -65,12 +67,15 @@ MyOpenCV/
 │   ├── calib3d/
 |   |   ├── chessboard.cpp       棋盘检测与亚像素定位
 |   |   └── camera.cpp           投影、逆畸变和 PnP 求解
-│   ├── video/tracking.cpp       多尺度 Lucas–Kanade 跟踪
+│   ├── video/
+|   |   ├── stabilizer.cpp       运动补偿与在线轨迹平滑
+│   |   └── video/tracking.cpp   多尺度 Lucas–Kanade 跟踪
 │   ├── features2d/              BRIEF、ORB 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
 │   │   ├── stitch.cpp           自动配准、画布计算与羽化融合
+│   │   ├── similarity.cpp       相似变换估计与内点筛选
 │   │   ├── homography.cpp       归一化 DLT 与 RANSAC
 │   │   ├── warp.cpp             坐标变换与反向采样
 │   │   ├── geom.cpp
@@ -110,6 +115,7 @@ MyOpenCV/
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
 │   ├── test_calibration.cpp     棋盘检测与标定回归
+│   ├── test_stabilizer.cpp      抖动抑制、匀速平移与切换场景
 │   ├── test_tracking.cpp        位移、连续跟踪与异常输入
 │   ├── test_pose_ransac.cpp     含离群点的位姿与坐标轴绘制
 │   ├── test_camera.cpp          投影与位姿恢复
@@ -165,6 +171,7 @@ MyOpenCV/
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
 | 棋盘标定 | `cornerSubPix`、`findChessboardCorners`、`calibrateCamera` | 平面标定及内外参联合优化 |
 | 相机几何 | `rodrigues`、`projectPoints`、`undistortPoints`、`initUndistortMap`、`undistort`、`solvePnP` | 已知内参的针孔相机 |
+| 视频防抖 | `estimateAffinePartial2D`、`estimateGlobalMotion`、`VideoStabilizer` | 平移、旋转、等比缩放补偿 |
 | 稀疏光流 | `pyrDown`、`buildOpticalFlowPyramid`、`calcOpticalFlowPyrLK` | 金字塔降采样、亚像素跟踪 |
 | 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
@@ -620,6 +627,31 @@ for (size_t i = 0; i < points.size(); ++i) {
 - `calcOpticalFlowPyrLK` 从粗层到细层传递位移，用双线性插值采样，按模板的 Scharr 梯度迭代。默认窗口 21×21，最多迭代 30 次，步长阈值 0.01 像素，最小特征值阈值 0.0001。窗口边长必须为至少 3 的奇数，面积最多 1048576 像素。
 - 输出顺序与输入一致，允许原地更新点集。纹理不足或点中心越界时 status 为 0，坐标保留输入值，error 为正无穷。成功时 error 为末帧与模板窗口的灰度平均绝对差。遮挡、重复纹理或大幅光照变化仍可能导致误跟踪。
 
+## 视频防抖
+
+```bash
+cmake --build build --target sample_preview
+./build/sample_preview --stabilize
+```
+
+模拟夜景包含缓慢横移、快速抖动和旋转，左侧为输入，右侧为防抖结果。末尾加帧数可自动退出。
+使用 Linux 摄像头时运行 `./build/sample_preview 0 8`。空格重置轨迹，Q 或 Esc 退出。
+
+```cpp
+mycv::VideoStabilizer stabilizer(0.85);
+mycv::Mat frame;
+while (camera.read(frame)) {
+    auto stable = stabilizer.process(frame);
+    mycv::imshow("Before / After", mycv::hconcat(frame, stable));
+    if (mycv::waitKey(1) == 27) break;
+}
+```
+
+- `estimateAffinePartial2D(src, dst, mask)` 通过两点 RANSAC 和内点最小二乘拟合，返回从源到目标的 2×3 F64C1 相似变换及 N×1 U8C1 掩码。默认阈值 3 像素，最多 1000 次，目标置信度 0.99。退化或点数不足时返回空矩阵。
+- `estimateGlobalMotion(previous, current)` 接受同尺寸的灰度或 BGR 图。先检测 Shi-Tomasi 角点，再做双向 LK 检查，以 2 像素阈值估计主导运动。至少需要 8 个内点，且占筛选后匹配的一半以上（含一半）。
+- `VideoStabilizer` 逐帧处理 U8C1 或 U8C3。每路视频使用独立实例。历史权重范围为 [0,1)，越高抖动抑制越强，平移跟随越慢。默认 0.85。按图像中心平滑位移、旋转角和对数尺度。调用 `correction()` 可获取当前输入到输出的变换。
+- 首帧、分辨率变化或运动估计失败时返回原帧副本并清空补偿。切换视频源时调用 `reset()`。画面保持原尺寸，边缘以镜像补齐，较大抖动可能出现重复纹理。大面积运动前景、视差或滚动快门畸变可能降低效果。
+
 ## HighGUI 实时预览
 
 安装 SDL2 开发包后重新配置。Linux 下可运行以下示例，按 Q、Esc 或关闭窗口退出。末尾加帧数（例如 `./build/sample_preview 60`）可自动结束。
@@ -630,7 +662,7 @@ cmake --build build --target sample_preview
 ./build/sample_preview
 ```
 
-按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配，5 为 ORB 匹配，6 为 ORB + RANSAC，7 为光流轨迹。
+按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配，5 为 ORB 匹配，6 为 ORB + RANSAC，7 为光流轨迹，8 为防抖对比。
 
 - `./build/sample_preview --flow` 使用模拟运动图案，无需摄像头。末尾加帧数可自动退出。
 - `./build/sample_preview 0 7` 使用摄像头。黄色点表示当前跟踪位置，蓝色线条显示最近 24 帧的轨迹。空格清空轨迹并重新检测。

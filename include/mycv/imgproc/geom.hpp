@@ -16,6 +16,14 @@ Mat getRotationMatrix2D(Point2f center, double angle, double scale);
 Mat getAffineTransform(const Point2f (&src)[3], const Point2f (&dst)[3]);
 Mat getPerspectiveTransform(const Point2f (&src)[4], const Point2f (&dst)[4]);
 
+// 用 RANSAC 估计平移、旋转和等比缩放，返回从 src 到 dst 的 2×3 F64C1 矩阵。
+// 内点掩码为 N×1 U8C1。无解时返回空矩阵并清零掩码。
+Mat estimateAffinePartial2D(const std::vector<Point2f> &src, const std::vector<Point2f> &dst,
+                            Mat &mask, double threshold = 3, int maxIters = 1000,
+                            double confidence = .99);
+Mat estimateAffinePartial2D(const std::vector<Point2f> &src, const std::vector<Point2f> &dst,
+                            double threshold = 3);
+
 constexpr int RANSAC = 8;
 // 估计从 src 到 dst 的 3×3 F64C1 单应矩阵。method=0 使用全部点，RANSAC 按目标像素误差筛选。
 // mask 为 N×1 U8C1，内点为 1。点数不足或退化时返回空矩阵和全零掩码。

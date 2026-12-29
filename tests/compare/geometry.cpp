@@ -56,7 +56,8 @@ static void testWarp() {
     for (auto border : {mycv::BORDER_CONSTANT, mycv::BORDER_REPLICATE, mycv::BORDER_REFLECT_101}) {
         for (int mode : {mycv::INTER_LINEAR, mycv::INTER_NEAREST}) {
             cv::warpAffine(cvView(src), ref, refRot, {60, 48}, mode, border, {7, 12, 25});
-            CHECK(maxDiff(mycv::warpAffine(src, rot, {60, 48}, mode, border, {7, 12, 25}), ref) <= 1);
+            CHECK(maxDiff(mycv::warpAffine(src, rot, {60, 48}, mode, border, {7, 12, 25}), ref) <=
+                  1);
             cv::warpPerspective(cvView(src), ref, refH, {60, 48}, mode, border);
             CHECK(maxDiff(mycv::warpPerspective(src, h, {60, 48}, mode, border), ref) <= 1);
             cv::remap(cvView(src), ref, cvView(mx), cvView(my), mode, border);
@@ -90,7 +91,29 @@ static void testHomography() {
     CHECK(maxDiff(mask, expected) == 0);
 }
 
+static void testSimilarity() {
+    std::vector<mycv::Point2f> src, dst;
+    std::vector<cv::Point2f> a, b;
+    for (int i = 0; i < 80; ++i) {
+        float x = 23 * (i % 10), y = 21 * (i / 10);
+        float u = .95f * x + .12f * y - 5 + .15f * std::sin(float(i));
+        float v = .95f * y - .12f * x + 12 + .15f * std::cos(float(i));
+        if (i % 4 == 0) v -= 50;
+        src.push_back({x, y});
+        dst.push_back({u, v});
+        a.emplace_back(x, y);
+        b.emplace_back(u, v);
+    }
+    mycv::Mat mask;
+    cv::Mat expected;
+    auto h = mycv::estimateAffinePartial2D(src, dst, mask, 1);
+    auto ref = cv::estimateAffinePartial2D(a, b, expected, cv::RANSAC, 1);
+    CHECK(maxDiff(mask, expected) == 0);
+    CHECK(maxDiff(h, ref) < 1e-5);
+}
+
 int main() {
+    testSimilarity();
     testHomography();
     testResize();
     testWarp();

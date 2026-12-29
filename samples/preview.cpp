@@ -2,6 +2,7 @@
 #include <cmath>
 #include <deque>
 #include <iostream>
+#include <random>
 #include <string>
 
 // 单应模型只适用于近似平面的场景。至少八个内点才显示参考帧的投影边界。
@@ -124,17 +125,65 @@ static mycv::Mat motionFrame(int index) {
     return frame;
 }
 
+// 固定城市夜景，叠加慢速横移、短周期位移和转动。防抖器只能看到合成后的图像。
+static mycv::Mat cityScene() {
+    using namespace mycv;
+    Mat city(360, 512, U8C3);
+    for (int y = 0; y < city.rows; ++y) {
+        double t = y < 258 ? y / 258.0 : (360 - y) / 195.0;
+        line(city, {0,y}, {511,y}, {76 + 48*t, 27 + 95*t, 26 + 220*t*t});
+    }
+    circle(city, {365,128}, 42, {157,222,255}, -1);
+    std::mt19937 rng(313);
+    for (int i = 0; i < 75; ++i) {
+        int x = rng() % 512, y = rng() % 115;
+        circle(city, {x,y}, 1, {184,165,192}, -1);
+    }
+    for (int layer = 0; layer < 2; ++layer) {
+        int x = -8;
+        while (x < 512) {
+            int width = 19 + rng() % 36;
+            int roof = (layer ? 254 : 225) - 24 - int(rng() % 87);
+            Scalar wall = layer ? Scalar(61,34,32) : Scalar(93,59,77);
+            rectangle(city, {x, roof}, {x + width - 1, 257}, wall, -1);
+            rectangle(city, {x + 3, roof - 5}, {x + 2 + width / 2, roof}, wall, -1);
+            for (int j = roof + 5; j < 253; j += 9)
+                for (int i = x + 4; i < x + width - 4; i += 7)
+                    if (rng() % 3 == 0)
+                        rectangle(city, {i, j}, {i + 2, j + 3}, rng()%2 ? Scalar(92,177,250) : Scalar(164,142,113), -1);
+            x += width + 3;
+        }
+    }
+    line(city, {0,258}, {511,258}, {60,36,29}, 4);
+    for (int i = 0; i < 260; ++i) {
+        int x = rng() % 512, y = 263 + rng() % 97;
+        line(city, {x,y}, {x + 2 + int(rng()%21),y},
+             std::abs(x-360) < 32 ? Scalar(120,171,233) : Scalar(108,74,78));
+    }
+    return city;
+}
+
+static mycv::Mat shakyFrame(int index) {
+    static const auto scene = cityScene();
+    double angle = .95 * std::sin(index * 1.8);
+    auto m = mycv::getRotationMatrix2D({255.5f, 179.5f}, angle, 1);
+    m.at<double>(0, 2) += 18 * std::sin(.025 * index) + 3 * std::sin(2.3 * index) - 32;
+    m.at<double>(1, 2) += 3 * std::sin(1.4 * index) - 32;
+    return mycv::warpAffine(scene, m, {448, 296});
+}
+
 int main(int argc, char **argv) try {
     // 可指定帧数用于短时测试，默认一直预览。
-    bool demo = argc > 1 && std::string(argv[1]) == "--flow";
+    bool shake = argc > 1 && std::string(argv[1]) == "--stabilize";
+    bool demo = shake || (argc > 1 && std::string(argv[1]) == "--flow");
     int limitIndex = demo ? 2 : 1;
     int limit = argc > limitIndex ? std::stoi(argv[limitIndex]) : 0;
-    int mode = demo ? 7 : (argc > 2 ? std::stoi(argv[2]) : 0);
-    if (mode < 0 || mode > 7 || limit < 0) {
-        std::cerr << "用法：sample_preview [帧数，0 不限] [模式 0-7] 或 sample_preview --flow [帧数]\n";
+    int mode = demo ? (shake ? 8 : 7) : (argc > 2 ? std::stoi(argv[2]) : 0);
+    if (mode < 0 || mode > 8 || limit < 0) {
+        std::cerr << "用法：sample_preview [帧数，0 不限] [模式 0-8] 或 sample_preview --flow/--stabilize [帧数]\n";
         return 1;
     }
-    std::cout << "0 原图  1 Shi-Tomasi  2 Harris  3 FAST-9  4 BRIEF 匹配  5 ORB 匹配  6 ORB + RANSAC  7 光流轨迹  空格重置  Q/Esc 退出\n";
+    std::cout << "0 原图  1 Shi-Tomasi  2 Harris  3 FAST-9  4 BRIEF 匹配  5 ORB 匹配  6 ORB + RANSAC  7 光流轨迹  8 防抖（左原图，右防抖）  空格重置  Q/Esc 退出\n";
     mycv::VideoCapture camera;
     if (!demo && !camera.open(0)) {
         std::cerr << "无法打开 /dev/video0\n";
@@ -143,14 +192,21 @@ int main(int argc, char **argv) try {
     mycv::Mat frame, gray;
     mycv::BinaryFeatures reference;
     FlowPreview flow;
+    mycv::VideoStabilizer stabilizer;
+    int processed = 0, compensated = 0;
     int index = 0;
     while (true) {
-        if (demo) frame = motionFrame(index++);
+        if (demo) frame = shake ? shakyFrame(index++) : motionFrame(index++);
         else if (!camera.read(frame)) {
             std::cerr << "摄像头读取失败\n";
             return 1;
         }
-        if (mode) {
+        if (mode == 8) {
+            auto stable = stabilizer.process(frame);
+            ++processed;
+            if (!stabilizer.correction().empty()) ++compensated;
+            frame = mycv::hconcat(frame, stable);
+        } else if (mode) {
             mycv::cvtColor(frame, gray, mycv::COLOR_BGR2GRAY);
             if (mode == 7) {
                 flow.draw(frame, gray);
@@ -171,17 +227,20 @@ int main(int argc, char **argv) try {
         }
         mycv::imshow("MyOpenCV", frame);
         int key = mycv::waitKey(demo ? 20 : 1);
-        if (key >= '0' && key <= '7' && mode != key - '0') {
+        if (key >= '0' && key <= '8' && mode != key - '0') {
             mode = key - '0';
             reference = {};
             flow = {};
+            stabilizer.reset();
         }
         if (key == ' ') {
             reference = {};
             flow = {};
+            stabilizer.reset();
         }
         if (key == 27 || key == 'q' || (limit > 0 && --limit == 0)) break;
     }
+    if (processed) std::cout << "完成运动补偿 " << compensated << "/" << processed << " 帧\n";
     if (mode == 7) {
         size_t full = 0;
         for (const auto &trail : flow.trails)

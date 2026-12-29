@@ -33,12 +33,14 @@ add_library(mycv STATIC
   src/features2d/orb.cpp
   src/features2d/matcher.cpp
   src/video/tracking.cpp
+  src/video/stabilizer.cpp
 
   # Imgproc
   src/imgproc/color.cpp
   src/imgproc/geom.cpp
   src/imgproc/warp.cpp
   src/imgproc/homography.cpp
+  src/imgproc/similarity.cpp
   src/imgproc/stitch.cpp
   src/imgproc/thresh.cpp
   src/imgproc/filter.cpp
