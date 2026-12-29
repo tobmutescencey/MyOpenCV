@@ -51,3 +51,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Cla
   target_compile_definitions(test_video PRIVATE MYCV_MOCK_CAMERA)
   target_link_options(test_video PRIVATE -Wl,--wrap=open -Wl,--wrap=ioctl)
 endif()
+
+if(TARGET SDL2::SDL2)
+  mycv_test(test_highgui test_highgui.cpp)
+  target_link_libraries(test_highgui PRIVATE SDL2::SDL2)
+  set_tests_properties(test_highgui PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy" TIMEOUT 10)
+endif()

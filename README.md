@@ -3,8 +3,6 @@
 笔者想深入探寻CV底层原理，于是心血来潮，基于OpenCV 4.10,
 从零实现一套精简版 OpenCV。
 
-开发与测试约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
 ## 项目结构
 
 ```text
@@ -29,6 +27,7 @@ MyOpenCV/
 │   │   ├── linalg.hpp           矩阵乘法、求解与分解
 │   │   ├── matrix_ops.hpp       转置、拼接与平铺
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
+│   ├── highgui/highgui.hpp      SDL2 窗口与键盘事件
 │   ├── imgproc/
 │   │   ├── color.hpp            BGR 转灰度
 │   │   ├── geom.hpp             双线性缩放
@@ -55,6 +54,7 @@ MyOpenCV/
 │   │   ├── depth.hpp            深度分发
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
+│   ├── highgui/highgui.cpp      SDL2 窗口与键盘事件
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
@@ -92,8 +92,11 @@ MyOpenCV/
 │   │   ├── draw.cpp             绘图
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   └── edge.cpp             Canny
+│   ├── test_highgui.cpp         模拟窗口与事件
 │   └── bench.cpp                可选性能基准
 ├── samples/
+│   ├── preview.cpp              实时摄像头预览
+│   ├── capture.cpp              采集并保存单帧
 │   ├── hello.cpp
 │   └── gray.cpp                 空文件，待实现
 └── data/                        测试图像
@@ -367,6 +370,26 @@ void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
 - `filter2D` 和 `sepFilter2D` 接受 8U 图像、F32C1 核。分离核可以用行或列向量。输出深度支持 8U、16S、32F、64F，传 -1 保持输入深度。
 - `sobel`、`scharr`、`laplacian` 和 `convolve2D` 在旧参数后追加输出深度与边界模式，默认保持 8U。边界按 ROI 自身计算，支持 `BORDER_REFLECT_101` 和 `BORDER_REPLICATE`。
 - 均值、高斯和分离滤波按核高度缓存水平结果。Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
+
+## HighGUI 实时预览
+
+安装 SDL2 开发包后重新配置。Linux 下可运行以下示例，按 Q、Esc 或关闭窗口退出。末尾加帧数（例如 `./build/sample_preview 60`）可自动结束。
+
+```bash
+cmake -S . -B build
+cmake --build build --target sample_preview
+./build/sample_preview
+```
+
+在主线程调用以下接口。显示循环中每帧调用一次 `waitKey` 处理事件。
+
+| 接口 | 行为 |
+|---|---|
+| `imshow(name, image)` | 显示 U8C1 灰度或 U8C3 BGR，支持 ROI。同名窗口复用，尺寸随图像更新 |
+| `waitKey(delay = 0)` | 等待按键并返回 SDL 键码。正值按毫秒超时，非正值持续等待。超时或无窗口返回 -1，关闭最后一个窗口返回 27 |
+| `destroyAllWindows()` | 关闭所有 MyOpenCV 窗口，可重复调用 |
+
+未检测到 SDL2 时仍可构建库，此时不构建预览示例，调用 `imshow` 会抛出 `std::runtime_error`。
 
 ## 摄像头采集
 

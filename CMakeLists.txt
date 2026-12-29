@@ -39,6 +39,7 @@ add_library(mycv STATIC
   # IO
   src/io/image.cpp
   src/io/video.cpp
+  src/highgui/highgui.cpp
 )
 target_include_directories(mycv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(mycv PRIVATE -Wall -Wextra)
@@ -50,6 +51,16 @@ if(JPEG_FOUND)
   target_compile_definitions(mycv PRIVATE MYCV_HAVE_JPEG=1)
 else()
   message(STATUS "JPEG: 没找到 libjpeg")
+endif()
+
+find_package(SDL2 QUIET CONFIG)
+if(TARGET SDL2::SDL2)
+  target_link_libraries(mycv PRIVATE SDL2::SDL2)
+  target_compile_definitions(mycv PRIVATE MYCV_HAVE_SDL2=1)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(sample_preview EXCLUDE_FROM_ALL samples/preview.cpp)
+    target_link_libraries(sample_preview PRIVATE mycv)
+  endif()
 endif()
 
 include(CTest)

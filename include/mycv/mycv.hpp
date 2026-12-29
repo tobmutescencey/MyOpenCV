@@ -19,3 +19,4 @@
 
 #include <mycv/io/image.hpp>
 #include <mycv/io/video.hpp>
+#include <mycv/highgui/highgui.hpp>
