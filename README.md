@@ -27,7 +27,10 @@ MyOpenCV/
 │   │   ├── linalg.hpp           矩阵乘法、求解与分解
 │   │   ├── matrix_ops.hpp       转置、拼接与平铺
 │   │   └── mat.hpp              Mat、共享 ROI、内存复用与 convertTo
-│   ├── highgui/highgui.hpp      SDL2 窗口与键盘事件
+│   ├── highgui/
+|   |   └──highgui.hpp           SDL2 窗口与键盘事件
+│   ├── features2d/
+|   |   └──features2d.hpp        二进制特征与匹配
 │   ├── imgproc/
 │   │   ├── color.hpp            BGR 转灰度
 │   │   ├── geom.hpp             缩放、仿射、透视和重映射
@@ -56,6 +59,7 @@ MyOpenCV/
 │   │   ├── convert.cpp          数据深度与数值转换
 │   │   └── memory.cpp           对齐内存分配实现
 │   ├── highgui/highgui.cpp      SDL2 窗口与键盘事件
+│   ├── features2d/              BRIEF 和 BFMatcher
 │   ├── imgproc/
 │   │   ├── detail.hpp           内部共享工具、并行行处理与梯度计算
 │   │   ├── color.cpp
@@ -96,6 +100,7 @@ MyOpenCV/
 │   │   ├── contours.cpp         轮廓与几何拟合
 │   │   ├── corners.cpp          Harris、Shi-Tomasi、FAST-9
 │   │   └── edge.cpp             Canny
+│   ├── test_features2d.cpp      描述子、汉明距离与平移匹配
 │   ├── test_corners.cpp         角点检测与筛选
 │   ├── test_warp.cpp            几何变换与边界测试
 │   ├── test_highgui.cpp         模拟窗口与事件
@@ -135,6 +140,7 @@ MyOpenCV/
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
 | 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 特征匹配 | `brief`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
 
@@ -393,6 +399,30 @@ for (auto p : points)
 - `fast(gray, 30)` 使用半径 3 的 16 点圆周，连续 9 点比中心亮或暗超过 30 即为候选。阈值范围 0–255，默认开启非极大值抑制。
 - 两个检测接口返回 `std::vector<Point2f>`，只检测当前帧，不维护跨帧对应关系。
 
+## BRIEF 描述子与匹配
+
+```cpp
+// grayA 和 grayB 是两张 U8C1 灰度图。
+auto a = mycv::brief(grayA, mycv::goodFeaturesToTrack(grayA, 200, .01, 10));
+auto b = mycv::brief(grayB, mycv::goodFeaturesToTrack(grayB, 200, .01, 10));
+mycv::BFMatcher matcher(mycv::NORM_HAMMING, true);
+for (auto m : matcher.match(a.descriptors, b.descriptors)) {
+    auto from = a.points[m.queryIdx];
+    auto to = b.points[m.trainIdx];
+    // m.distance 表示两个描述子中不同的位数。
+}
+```
+
+`brief` 将坐标四舍五入后采样，跳过非有限坐标及中心距边缘不足 15 像素的点。
+先做 5×5 均值滤波，再比较固定的 256 对像素，按低位优先打包。每行 32 字节，
+行号对应返回的 points。没有有效点时返回空矩阵。采样模式由本项目定义，两侧应使用相同实现；
+当前没有方向和尺度补偿。
+
+`norm(a, b, NORM_HAMMING)` 统计两个同尺寸 U8C1 矩阵按位异或后的置位数，单输入时直接统计置位数。
+`BFMatcher` 仅支持等宽 U8C1 描述子的汉明距离，默认单向匹配。同距优先选择较小行号。
+开启交叉验证时仅保留互为最近邻的点。关闭交叉验证后可用 `knnMatch(query, train, 2)`
+获取每行最多两个近邻，使用距离比筛选前先检查该行是否有两个结果。
+
 ## HighGUI 实时预览
 
 安装 SDL2 开发包后重新配置。Linux 下可运行以下示例，按 Q、Esc 或关闭窗口退出。末尾加帧数（例如 `./build/sample_preview 60`）可自动结束。
@@ -403,7 +433,8 @@ cmake --build build --target sample_preview
 ./build/sample_preview
 ```
 
-按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9。绿色圆圈标出角点。
+按数字键切换模式，0 显示原图，1 为 Shi-Tomasi，2 为 Harris，3 为 FAST-9，4 为 BRIEF 匹配。绿色圆圈标出角点。
+运行 `./build/sample_preview 0 4` 可直接匹配参考帧和当前帧。空格重设参考帧，橙线连接互为最近邻且汉明距离不超过 48 的点。48 是演示阈值，仍可能误匹配。
 也可以用 `./build/sample_preview 0 1` 直接进入 Shi-Tomasi 模式，第一个参数 0 表示不限帧数。
 
 在主线程调用以下接口。显示循环中每帧调用一次 `waitKey` 处理事件。

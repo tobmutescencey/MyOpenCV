@@ -26,6 +26,9 @@ add_library(mycv STATIC
   src/core/gemm.cpp
   src/core/linalg.cpp
 
+  src/features2d/brief.cpp
+  src/features2d/matcher.cpp
+
   # Imgproc
   src/imgproc/color.cpp
   src/imgproc/geom.cpp

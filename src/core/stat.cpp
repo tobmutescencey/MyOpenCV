@@ -1,3 +1,4 @@
+#include "hamming.hpp"
 #include "depth.hpp"
 #include <algorithm>
 #include <cmath>
@@ -57,6 +58,13 @@ void minMaxLoc(const Mat &src, double *minVal, double *maxVal, Point *minLoc, Po
 namespace {
 double reduceNorm(const Mat &a, const Mat *b, int kind) {
     MYCV_ASSERT(!a.empty());
+    if (kind == NORM_HAMMING) {
+        MYCV_ASSERT(a.type == U8C1);
+        double total = 0;
+        for (int y = 0; y < a.rows; ++y)
+            total += detail::hamming(a.ptr(y), b ? b->ptr(y) : nullptr, a.cols);
+        return total;
+    }
     MYCV_ASSERT(kind == NORM_INF || kind == NORM_L1 || kind == NORM_L2);
     double result = 0;
     const size_t width = size_t(a.cols) * channels(a.type);
