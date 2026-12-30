@@ -1124,3 +1124,246 @@ Sobel → 幅值 → 非极大值抑制 → 双阈值滞后，四步。src 必�
 - 图像读写支持 PGM、PPM 和可选的 JPEG，暂不支持 PNG。
 - `MYCV_ASSERT` 检查失败抛出 `std::runtime_error`。不支持的转换或滤波输出深度会抛出 `std::invalid_argument`。
 - 尚未验证超过 4K 的图像。
+
+## 双视图对极几何
+
+已知第二台相机相对于第一台的变换 `X2 = R X1 + t` 时，可以用对极线检查匹配点。下面两台相机光轴平行，第二台相机中心在第一台右侧 0.2 个单位，因此平移向量的 x 分量为负。
+
+```cpp
+#include <mycv/mycv.hpp>
+
+void checkMatch() {
+    using namespace mycv;
+    CameraModel k{500, 500, 320, 240};
+    auto f = fundamentalFromPose(k, k, rodrigues({}), {-.2, 0, 0});
+    Vec3d line;
+    if (epipolarLine(f, {320, 240}, EpipolarView::First, line)) {
+        double error = pointLineDistance({295, 241}, line); // 1 像素
+        (void)error;
+    }
+}
+```
+
+第一幅图的点生成第二幅图的直线 `F x1`，反向使用 `EpipolarView::Second` 计算 `Fᵀ x2`。输入须为无畸变像素坐标。若使用 `undistortPoints`，其结果是归一化坐标，需按各自焦距和主点转回像素。纯旋转时没有唯一对极线，函数返回 false。点线距离只衡量垂直于直线的偏差，沿线错配也可能得到零距离。
+
+### 从匹配点估计 F 和 E
+
+两组点须按下标一一对应，长度相同且至少有 8 对。已去畸变的像素点可直接传给 `estimateFundamental`。如果已知内参和畸变系数，可将原始像素分别交给 `undistortPoints`，再用返回的归一化相机坐标估计 E。
+
+```cpp
+#include <mycv/mycv.hpp>
+
+bool estimatePair(const std::vector<mycv::Point2f> &p, const std::vector<mycv::Point2f> &q,
+                  const mycv::CameraModel &a, const mycv::CameraModel &b, mycv::Matx33d &e) {
+    return mycv::estimateEssential(mycv::undistortPoints(p, a), mycv::undistortPoints(q, b), e);
+}
+```
+
+算法分别平移和缩放两组点，使质心位于原点、平均半径为 √2。求解齐次方程后，F 在该坐标系下约束为秩 2，再还原像素坐标。E 先还原到相机坐标，再将两个非零奇异值设为相等。输出矩阵的 Frobenius 范数为 1，整体符号不影响几何关系。
+
+`sampsonDistance(p, q, f)` 返回平方误差。用 F 和像素点计算时，对所有点对的结果取平均再开方即可得到像素单位的均方根误差。用 E 时须配合归一化相机坐标，结果不能直接套用像素阈值。
+
+点数不足或检测到秩亏时返回 false，输出保持原值。纯旋转、平面场景和小基线可能导致解不唯一或不稳定，噪声可能掩盖退化。八点法使用全部输入，须事先筛除错误匹配。
+
+### 从本质矩阵得到相对位姿候选
+
+将上一步的 E 传给 `decomposeEssential`。返回的四组候选都满足同一组对极约束，数组顺序不代表可信度。
+
+```cpp
+std::array<mycv::RelativePose, 4> poses;
+if (mycv::decomposeEssential(e, poses)) {
+    // poses[0] 和 poses[1] 共用一个旋转，poses[2] 和 poses[3] 共用另一个。
+    // 每对的平移方向相反。
+}
+```
+
+约定为 `X2 = R X1 + t`。每个候选的 `translation` 是单位向量。若已知基线长度 B，使用 `B * t` 与真实深度比较。第二台相机中心在第一台相机坐标系中的位置为 `-B Rᵀ t`。
+
+函数要求前两个奇异值之差和第三个奇异值均不超过最大奇异值的 10⁻⁶。纯旋转时 E 为零，平移方向不可观，函数返回 false 并保留输出。仅凭带噪声的 E 无法可靠识别纯旋转。没有已知深度时，还需三角测量来检验点在两台相机前方的比例。
+
+### 自动选择位姿与三角测量
+
+下面的 u、v 是同序的归一化相机坐标，E 由同一对视图估计。示例仅保留两个相机前方的点。
+
+```cpp
+mycv::RelativePose pose;
+std::vector<mycv::Vec3d> cloud;
+if (mycv::recoverPose(e, u, v, pose)) {
+    for (size_t i = 0; i < u.size(); ++i) {
+        mycv::TriangulatedPoint p;
+        if (mycv::triangulatePoint(u[i], v[i], pose, p) &&
+            p.position[2] > 0 && p.secondDepth > 0)
+            cloud.push_back(p.position);
+    }
+}
+```
+
+三角测量取两条观测直线上最近点的中点。返回的三维点位于第一相机坐标系，第二相机深度为 `secondDepth`。自动恢复的平移长度为 1，若实际基线为 B 米，三维坐标和深度都乘以 B 即可换算成米。
+
+`parallax` 是观测射线夹角，单位为弧度。两个接口的末尾参数 `minParallax` 默认为 0.0001 弧度，夹角与 0 或 π 的差不超过该值时跳过该点。低视差会放大深度误差，可按观测噪声提高阈值。仅当唯一一组位姿有超过全部输入一半的点在双侧深度为正时，位姿恢复才成功。跳过的点仍计入分母。正深度检查无法排除所有错配，实际数据还应检查双侧重投影误差。
+
+## 双目块匹配
+
+输入两张已水平校正、主点相同、尺寸一致的 U8C1 灰度图。右相机位于左相机右侧。下例使用 160 像素焦距、0.2 米基线、最大视差 16 像素和 5×5 窗口。
+
+```cpp
+auto maps = mycv::stereoBlockMatch(left, right, 160, 0.2, 16, 5);
+if (maps.status.ptr(y)[x] == uint8_t(mycv::StereoStatus::Valid)) {
+    float meters = maps.depth.at<float>(y, x);
+    // 深度 Z = fx * baseline / disparity
+}
+```
+
+窗口边长须为不小于 3 的奇数，最大视差为正且不超过图宽减窗口边长。算法在同一行搜索从 0 到最大视差的整数偏移，最小化窗口内灰度绝对差之和。每个视差保留一行列和，左右方向共用代价。输出与左图同尺寸。
+
+- `Valid` 表示左右唯一最佳匹配一致且视差为正。视差和深度均为 F32C1。
+- `PossibleOcclusion` 表示右图同一像素更支持较大视差，左图背景可能被较近的物体遮挡。
+- `Invalid` 包含窗口越界、最低代价并列、其余不一致匹配和未通过检查的零视差。两类无效输出的视差与深度均填 0。
+
+[合成测试](../tests/test_stereo.cpp) 使用深度 2 米和 8 米的随机纹理平面。无噪声及右图灰度加入 ±4 扰动时，每组 7,920 个窗口完全可见的像素都得到正确视差，最大深度误差为 0，独立上下搜索一行测得平均绝对垂直残差为 0 像素。每组 720 个遮挡像素中有 710 个未输出深度，其中分别有 421 和 424 个标为疑似遮挡。其余 10 个误匹配通过了一致性检查。该结果仅覆盖合成整数视差，真实图像中还需注意弱纹理、重复纹理、曝光差异及深度边界。
+
+## 单目视觉里程计
+
+`MonocularOdometry` 接收已匹配的像素轨迹。初始化前筛除错配，准备至少 8 对具有足够视差的非共面点。输入原始像素和相机标定参数，初始化内部执行去畸变、八点法、位姿选择和三角测量。默认最小视差角为 0.005 弧度。
+
+```cpp
+mycv::MonocularOdometry vo;
+std::vector<mycv::Vec3d> centers;
+if (vo.initialize(camera, first, second)) {
+    centers.push_back({0, 0, 0});
+    centers.push_back(vo.cameraCenter());
+    for (const auto &pixels : followingFrames) {
+        if (vo.track(pixels)) centers.push_back(vo.cameraCenter());
+    }
+}
+```
+
+各帧点数和顺序须与首帧相同，丢失的点用 NaN 占位。后续帧用 PnP RANSAC 对固定地图定位，默认重投影阈值为 3 像素，要求至少 6 个内点且超过当前可用地图观测数的一半。跟踪或重新初始化返回 false 时保留上次成功的位姿和地图。此版本由调用方跟踪特征，不扩充地图，初始点大面积离开视野时需要重新初始化，新地图会重置坐标系和尺度。
+
+`pose()` 将首帧坐标转换到当前相机坐标，`cameraCenter()` 返回首帧坐标系中的相机中心。初始基线为一个长度单位，后续帧共享此尺度。若前两帧中心距离为 B 米，将中心坐标乘以 B 即得到米制轨迹。
+
+[合成轨迹测试](../tests/test_odometry.cpp) 每条轨迹有 17 帧和 96 个场景点。首帧原点和方向与真值一致，评估时仅拟合一个全局最小二乘尺度。ATE 为中心位置的均方根误差，RPE 使用相邻帧在前一相机坐标系中的位移差和相对旋转角误差。初始化后每帧模拟一个缺失点和八个错配。闭环指相机回到起点，测试不执行回环检测或校正。
+
+| 场景 | ATE（米） | 平移 RPE（米） | 旋转 RPE（弧度） |
+|---|---:|---:|---:|
+| 变速直线 | 5.32e-7 | 8.14e-8 | 8.48e-8 |
+| 闭环 | 2.90e-7 | 1.13e-7 | 7.65e-8 |
+| 闭环，每轴 ±0.05 像素噪声 | 0.00529 | 0.000991 | 0.000877 |
+
+## 光束法平差
+
+[接口](../include/mycv/calib3d/bundle.hpp) 接收一组共享内参和畸变系数的相机位姿、双精度三维点及稀疏观测。每条 `BundleObservation{frame, point, pixel}` 使用从 0 开始的下标，像素为原始图像坐标。事先剔除错误匹配，所有观测点在对应相机中应具有正深度。
+
+```cpp
+// poses 和 points 已用同一尺度初始化，poses[0] 为单位旋转和零平移。
+bool ok = mycv::bundleAdjust(camera, observations, poses, points);
+```
+
+位姿将首帧坐标变换到各相机坐标。优化固定首帧，并让前两帧基线保持初始长度。各帧至少需要 3 个观测，每个点至少被两帧观测，同一帧不能重复观测同一点。观测图须连通，且约束数量须覆盖自由度。这些基本检查无法排除所有几何退化。
+
+算法使用阻尼最小二乘，按点消去 3×3 块，再解边长为 6 × (帧数 − 1) 的稠密相机方程，适用于小规模问题。默认最多迭代 30 次。返回 true 表示已接受降低重投影代价的更新或满足停止条件，达到迭代上限时可能尚未收敛。返回 false 时保留原位姿和点。该接口独立调用，里程计不会自动触发优化。
+
+[回归测试](../tests/test_bundle.cpp) 用中心差分核对每条观测的 2×9 雅可比，包含旋转、平移和点坐标。以下为 4 帧、48 个三维点、部分观测缺失时的均方根误差。旋转误差使用旋转矩阵差的 Frobenius 范数，平移和三维点沿用合成场景长度单位。
+
+| 观测噪声 | 重投影（像素） | 旋转 | 平移 | 三维点 |
+|---|---:|---:|---:|---:|
+| 无 | 11.011 → 0.00000724 | 0.01470 → 0.0000000634 | 0.01559 → 0.000000140 | 0.07140 → 0.000000782 |
+| 每轴 ±0.2 像素 | 11.015 → 0.1202 | 0.01470 → 0.00199 | 0.01559 → 0.00462 | 0.07140 → 0.07342 |
+
+带噪声样例中，像素误差和位姿误差下降，地图点误差略有上升。使用重建深度时应单独检验三维误差。
+
+## 灰度模板定位
+
+[匹配接口](../include/mycv/imgproc/template_match.hpp) 接收两张非空 U8C1 图，模板不得大于搜索图。SAD 累加像素绝对差，SSD 累加像素差的平方。两者都取最小值。NCC 与 ZNCC 取最大值。全图搜索同分时取最靠上、再取最靠左的位置。
+
+```cpp
+#include <mycv/imgproc/template_match.hpp>
+
+mycv::Rect locate(const mycv::Mat &gray, const mycv::Mat &pattern, mycv::Rect region) {
+    auto m = mycv::matchTemplate(gray.roi(region), pattern, mycv::TemplateMetric::SSD);
+    auto box = m.bounds;
+    box.x += region.x;
+    box.y += region.y;
+    return box;
+}
+```
+
+`bounds` 相对搜索区域，`score` 为对应方法的最佳分数，`response.at<double>(y, x)` 对应模板左上角在搜索区域 (x, y) 时的分数。只搜索模板完整落入图内的位置。内部使用 64 位无符号整数累加，若理论最大累加值超出 double 连续精确表示的整数范围则报错。
+
+[示例](../samples/match.cpp) 生成固定种子的合成图，无需图像文件或 OpenCV。以下命令启用 Mat 内存统计。
+
+```sh
+cmake -S . -B build/match -DCMAKE_BUILD_TYPE=Release -DMYCV_MEMORY_STATS=ON -DMYCV_BUILD_COMPARE_TESTS=OFF
+cmake --build build/match --target sample_match test_template_match
+ctest --test-dir build/match -R test_template_match --output-on-failure
+./build/match/sample_match
+```
+
+即使没有目标也会返回最佳位置。比较不同尺寸的模板时，可用 SAD 除以模板像素数，或对 SSD 除以像素数后开平方。接受阈值需用现场正负样本校准，参见[干扰图实验](matching-tracking.md#桌面基线)。
+
+### 归一化相关与金字塔搜索
+
+NCC 计算窗口与模板的余弦相似度，适用于正比例增益变化。ZNCC 先分别减去均值，再计算余弦相似度，可以同时应对增益和亮度偏移。发生饱和截断时，这些性质可能失效。U8C1 输入的 NCC 范围为 [0, 1]，ZNCC 为 [−1, 1]。
+
+```cpp
+auto full = mycv::matchTemplate(gray, pattern, mycv::TemplateMetric::ZNCC);
+auto peak = mycv::matchTemplatePyramid(gray, pattern, mycv::TemplateMetric::ZNCC);
+if (peak.bounds.width > 0) {
+    // peak.bounds 是原图坐标，peak.score 是原分辨率的相关系数。
+}
+```
+
+NCC 遇到全零模板或全零窗口、ZNCC 遇到常量模板或常量窗口时，响应为 NaN。全部位置无效时，返回空矩形和 NaN 分数。有效候选仍需按场景校准接受阈值。
+
+四种方法均可调用 `matchTemplatePyramid`。它仅返回最佳候选，默认最多降采样 1 次，局部半径为 3 像素。每次降采样后模板两边至少保留 8 像素。粗层坐标乘 2 后限制到合法范围，每个方向最多检查 7 个位置。没有有效候选时回退到整层搜索。需要完整响应图或保证全局最优时使用 `matchTemplate`。不同层数的速度和误差见[实验记录](matching-tracking.md#归一化相关实验)。
+
+### 边缘形状匹配
+
+[ShapeTemplate](../include/mycv/imgproc/shape_match.hpp) 从 U8C1 模板提取 Sobel 梯度峰和法向。默认保留强度达到最大梯度 30% 的局部峰。模板周围建议留出背景，避免轮廓与边界重合。构建完成后可释放模板图并在多帧中复用模型。
+
+```cpp
+mycv::ShapeTemplate model(pattern);
+mycv::ShapeMatch hit{};
+if (model.match(gray, {-30, -15, 0, 15, 30}, {0.8, 1.0, 1.2}, hit)) {
+    // hit.center 是模板几何中心在搜索图中的坐标，使用 ROI 时加上其原点。
+}
+```
+
+模板几何中心为 ((宽−1)/2, (高−1)/2)。角度单位为度，逆时针为正。逐个尝试指定角度和正尺度，搜索要求所有边缘的双线性插值邻域都在图内。位置取最佳整数中心，再沿两个轴用相邻分数做三点抛物线插值，缺少邻点的轴保留整数坐标。角度和尺度只从候选表选择。
+
+分数为搜索图梯度沿旋转后模板法向的平均投影，按搜索图最大梯度归一化。分数对应细化前的整数峰。明暗极性反转、局部强边缘或遮挡都会影响分数。没有正响应时返回 false 并保留输出，正响应也需要结合实际负样本设置接受阈值。无可用边缘的模板会在构建时抛出异常。
+
+在已配置的构建目录中运行[示例](../samples/shape.cpp)及[精度测试](matching-tracking.md#形状定位实验)。
+
+```sh
+cmake --build build/match --target sample_shape test_shape_match
+ctest --test-dir build/match -R test_shape_match --output-on-failure
+./build/match/sample_shape
+```
+
+### 平面目标定位
+
+[PlanarTemplate](../include/mycv/features2d/planar.hpp) 适用于印刷图案、包装正面等纹理丰富的平面目标。模板与搜索图均使用 U8C1。模型在构造时提取模板 ORB 特征，后续可跨帧复用。默认每幅图最多提取 1,000 个特征。
+
+```cpp
+mycv::PlanarTemplate model(pattern);
+mycv::PlanarMatch hit;
+if (model.match(gray, hit)) {
+    double ratio = double(hit.inliers) / hit.matches;
+    // hit.homography 将模板像素映射到 gray，hit.corners 依次对应左上、右上、右下、左下。
+}
+```
+
+搜索图为 ROI 时，四角坐标相对 ROI 原点。返回的四角为模板边角像素中心的投影，可以落在搜索图外。失败时保留上次输出，调用方应先检查返回值，避免把旧结果当成当前观测。
+
+1. 使用汉明距离，要求最近邻距离严格小于次近邻的 0.8 倍，且反向最近邻指回原特征。
+2. 用 RANSAC 估计单应矩阵。第三个参数为搜索图像素误差阈值，默认 3。至少需要 8 个内点且内点率不低于 40%。
+3. 将模板内点取整后计算凸包，要求面积至少覆盖模板角点矩形的 8%。拒绝跨越无穷远、镜像或退化的投影。
+
+这些门槛用于首版合成验证。弱纹理、局部特征过度集中或多个相同目标都可能使定位失败。输出只包含一个候选。运行[示例](../samples/planar.cpp)与[定位实验](matching-tracking.md#平面目标定位实验)可检查内点数、覆盖率和四角坐标。
+
+```sh
+cmake --build build/match --target sample_planar test_planar
+ctest --test-dir build/match -R test_planar --output-on-failure
+./build/match/sample_planar
+```

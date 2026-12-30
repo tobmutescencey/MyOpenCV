@@ -1,4 +1,5 @@
 #include "../core/parallel.hpp"
+#include "../features2d/pairs.hpp"
 #include <algorithm>
 #include <cmath>
 #include <mycv/core/check.hpp>
@@ -18,17 +19,8 @@ OrbFeatures extract(const Mat &image) {
 Mat estimate(const Mat &base, const Mat &other) {
     auto a = extract(other), b = extract(base);
     if (a.points.size() < 8 || b.points.size() < 8) return {};
-    BFMatcher matcher;
-    auto forward = matcher.knnMatch(a.descriptors, b.descriptors, 2);
-    auto reverse = matcher.match(b.descriptors, a.descriptors);
     std::vector<Point2f> src, dst;
-    for (const auto &pair : forward) {
-        const auto &m = pair[0];
-        if (m.distance >= 0.8f * pair[1].distance || reverse[m.trainIdx].trainIdx != m.queryIdx)
-            continue;
-        src.push_back(a.points[m.queryIdx]);
-        dst.push_back(b.points[m.trainIdx]);
-    }
+    detail::mutualPairs(a, b, src, dst);
     if (src.size() < 8) return {};
     Mat mask;
     auto h = findHomography(src, dst, RANSAC, 3, mask);

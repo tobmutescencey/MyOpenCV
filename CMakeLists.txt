@@ -28,6 +28,9 @@ add_library(mycv STATIC
   src/core/linalg.cpp
 
   src/calib3d/camera.cpp
+  src/calib3d/epipolar.cpp
+  src/calib3d/bundle.cpp
+  src/calib3d/stereo.cpp
   src/calib3d/pose.cpp
   src/calib3d/pose_ransac.cpp
   src/calib3d/calibration.cpp
@@ -36,8 +39,11 @@ add_library(mycv STATIC
   src/features2d/brief.cpp
   src/features2d/orb.cpp
   src/features2d/matcher.cpp
+  src/features2d/planar.cpp
   src/video/tracking.cpp
+  src/video/template_pyramid.cpp
   src/video/stabilizer.cpp
+  src/video/odometry.cpp
 
   # Imgproc
   src/imgproc/color.cpp
@@ -54,6 +60,8 @@ add_library(mycv STATIC
   src/imgproc/morph.cpp
   src/imgproc/edge.cpp
   src/imgproc/corners.cpp
+  src/imgproc/template_match.cpp
+  src/imgproc/shape_match.cpp
   src/imgproc/contours.cpp
   src/imgproc/draw.cpp
 
@@ -123,6 +131,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(sample_capture PRIVATE mycv)
 endif()
 
+add_executable(sample_planar EXCLUDE_FROM_ALL samples/planar.cpp)
+target_link_libraries(sample_planar PRIVATE mycv)
+
+add_executable(sample_shape EXCLUDE_FROM_ALL samples/shape.cpp)
+target_link_libraries(sample_shape PRIVATE mycv)
+
+add_executable(sample_match EXCLUDE_FROM_ALL samples/match.cpp)
+target_link_libraries(sample_match PRIVATE mycv)
+
 add_executable(sample_stitch EXCLUDE_FROM_ALL samples/stitch.cpp)
 target_link_libraries(sample_stitch PRIVATE mycv)
 
@@ -143,6 +160,9 @@ endif()
 option(MYCV_MEMORY_STATS "Track Mat buffers and corner selection storage" OFF)
 if(MYCV_MEMORY_STATS)
   target_compile_definitions(mycv PRIVATE MYCV_MEMORY_STATS)
+  target_compile_definitions(sample_match PRIVATE MYCV_MEMORY_STATS)
+  target_compile_definitions(sample_shape PRIVATE MYCV_MEMORY_STATS)
+  target_compile_definitions(sample_planar PRIVATE MYCV_MEMORY_STATS)
   if(BUILD_TESTING)
     add_executable(test_memory_stats tests/test_memory_stats.cpp)
     target_link_libraries(test_memory_stats PRIVATE mycv)

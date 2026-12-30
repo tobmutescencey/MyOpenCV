@@ -4,6 +4,8 @@ MyOpenCV 是一个用 C++17 实现的轻量级计算机视觉库，面向希望�
 
 [设计理念与架构实践](docs/architecture.md) · [接口与算法指南](docs/guide.md) · [示例程序](samples/) · [性能与内存报告](docs/benchmarks/README.md) · [技术路线](docs/roadmap.md)
 
+当前进入[第四阶段 · 模式匹配与视觉追踪](docs/matching-tracking.md)，已实现[灰度模板定位](docs/guide.md#灰度模板定位)、[归一化相关与金字塔搜索](docs/guide.md#归一化相关与金字塔搜索)、[边缘形状匹配](docs/guide.md#边缘形状匹配)和[平面目标定位](docs/guide.md#平面目标定位)。
+
 ## 快速开始
 
 需要 CMake 3.16 及以上版本和支持 C++17 的编译器。以下命令在 Linux 下从仓库根目录运行。
@@ -61,6 +63,9 @@ cmake --build build --target gray
 | 图像处理 | 色彩转换、滤波、缩放、形态学、轮廓、Canny | [滤波函数选择](docs/guide.md#imgproc--滤波函数选择) |
 | 特征与拼接 | Shi–Tomasi、Harris、BRIEF、ORB、单应矩阵、RANSAC | [双图拼接](docs/guide.md#双图自动拼接) |
 | 标定与位姿 | 棋盘格标定、投影、PnP、鲁棒位姿估计 | [相机模型](docs/guide.md#相机模型与位姿估计) |
+| 双视图几何 | 对极线、八点法、位姿恢复、三角测量、整数视差与深度 | [对极几何](docs/guide.md#双视图对极几何)、[双目块匹配](docs/guide.md#双目块匹配) |
+| 单目里程计 | 双帧初始化、稀疏地图跟踪、相机中心轨迹 | [单目视觉里程计](docs/guide.md#单目视觉里程计) |
+| 光束法平差 | 固定内参，联合优化多帧位姿与三维点 | [联合优化](docs/guide.md#光束法平差) |
 | 视频处理 | 金字塔 LK 光流、全局运动估计、在线防抖 | [防抖示例](docs/guide.md#视频防抖) |
 | 输入输出 | PGM、PPM、JPEG、摄像头、视频文件、窗口预览 | [视频文件读写](docs/guide.md#本地视频文件读写) |
 

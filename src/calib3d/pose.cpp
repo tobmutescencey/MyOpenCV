@@ -121,11 +121,9 @@ double evaluate(const World &world, const Pixels &pixels, const CameraModel &cam
         double residual[] = {pixels[i].x - uv.x, pixels[i].y - uv.y};
         error += residual[0] * residual[0] + residual[1] * residual[1];
         if (!normal) continue;
-        auto [xx, xy, yy] = distortionJacobian(camera, x, y);
+        auto jac = distortionJacobian(camera, x, y);
         for (int k = 0; k < 2; ++k) {
-            double dx = (k ? camera.fy * xy : camera.fx * xx) / z;
-            double dy = (k ? camera.fy * yy : camera.fx * xy) / z;
-            Vec3d gradient{dx, dy, -x * dx - y * dy};
+            auto gradient = projectionGradient(camera, jac, x, y, z, k);
             auto angle = cross(p, gradient);
             double j[15] = {angle[0], angle[1], angle[2], gradient[0], gradient[1], gradient[2]};
             // 标定时在六个外参后追加 fx, fy, cx, cy, k1, k2, p1, p2, k3。

@@ -1,0 +1,38 @@
+#include <algorithm>
+#include <mycv/core/check.hpp>
+#include <mycv/imgproc/template_match.hpp>
+#include <mycv/video/tracking.hpp>
+
+namespace mycv {
+TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, TemplateMetric metric,
+                                  int maxLevel, int radius) {
+    MYCV_ASSERT(maxLevel >= 0 && radius >= 0);
+    MYCV_ASSERT(!image.empty() && !pattern.empty() && image.type == U8C1 && pattern.type == U8C1);
+    MYCV_ASSERT(pattern.rows <= image.rows && pattern.cols <= image.cols);
+    Rect region{0, 0, image.cols, image.rows};
+    // 降采样后的模板每边至少保留 8 个像素。粗层无有效响应时恢复整层搜索。
+    if (maxLevel && std::min(pattern.rows, pattern.cols) >= 15) {
+        auto coarse =
+            matchTemplatePyramid(pyrDown(image), pyrDown(pattern), metric, maxLevel - 1, radius);
+        if (coarse.bounds.width) {
+            auto range = [radius](int pos, int size, int length) {
+                const int last = size - length;
+                const int center = std::min(2 * pos, last);
+                return Range{center - std::min(radius, center),
+                             center + std::min(radius, last - center) + length};
+            };
+            auto x = range(coarse.bounds.x, image.cols, pattern.cols);
+            auto y = range(coarse.bounds.y, image.rows, pattern.rows);
+            region = {x.start, y.start, x.end - x.start, y.end - y.start};
+        }
+    }
+    auto result = matchTemplate(image.roi(region), pattern, metric);
+    if (!result.bounds.width && (region.width != image.cols || region.height != image.rows))
+        result = matchTemplate(image, pattern, metric);
+    else if (result.bounds.width) {
+        result.bounds.x += region.x;
+        result.bounds.y += region.y;
+    }
+    return {result.bounds, result.score};
+}
+} // namespace mycv
