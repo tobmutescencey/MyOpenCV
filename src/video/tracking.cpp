@@ -190,12 +190,36 @@ std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window, int maxLe
     return levels;
 }
 
-void detail::downsample(Pyramid &levels, Workspace &workspace, Size window, int maxLevel) {
+detail::PyramidLayout detail::pyramidLayout(Size size, Size window, int maxLevel) {
+    PyramidLayout layout;
+    int w = size.width, h = size.height;
+    while (layout.count <= maxLevel && canReduce(w, h, window)) {
+        w = half(w);
+        h = half(h);
+        auto remaining = std::numeric_limits<size_t>::max() - layout.bytes;
+        if (remaining / 2 / h < size_t(w)) throw std::bad_alloc();
+        layout.bytes += 2 * size_t(w) * h;
+        ++layout.count;
+    }
+    return layout;
+}
+
+static Mat externalLevel(const Mat &src, uint8_t *&cursor) {
+    int cols = half(src.cols), rows = half(src.rows);
+    size_t bytes = size_t(cols) * rows;
+    Mat level = Mat::wrap(rows, cols, U8C1, cursor, bytes);
+    cursor += bytes;
+    return level;
+}
+
+void detail::downsample(Pyramid &levels, Workspace &workspace, Size window, int maxLevel,
+                        uint8_t *storage) {
     int n = 1;
     while (n <= maxLevel && canReduce(levels[n - 1].cols, levels[n - 1].rows, window)) {
         if (n == int(levels.size())) levels.emplace_back();
         // 防抖器按值复制后，两路视频不得互相覆盖。
         if (levels[n].owner.use_count() > 1) levels[n].release();
+        if (storage) levels[n] = externalLevel(levels[n - 1], storage);
         reduceLevel(levels[n - 1], levels[n], WorkspaceAccess::get(workspace));
         ++n;
     }
@@ -265,10 +289,7 @@ static void externalLevels(const Mat &prev, const Mat &next, uint8_t *cursor, in
     for (Mat *levels : {a, b}) {
         for (int i = 1; i < count; ++i) {
             const auto &src = levels[i - 1];
-            int cols = half(src.cols), rows = half(src.rows);
-            size_t bytes = size_t(cols) * rows;
-            levels[i] = Mat::wrap(rows, cols, U8C1, cursor, bytes);
-            cursor += bytes;
+            levels[i] = externalLevel(src, cursor);
             reduceLevel(src, levels[i], WorkspaceAccess::get(workspace));
         }
     }
@@ -311,22 +332,14 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
         error.clear();
         return;
     }
-    // 先核对两座金字塔的总预算，再改动缓存。逐层扣减避免尺寸乘法溢出。
-    size_t remaining = cache.limit_;
-    int count = 1;
-    int w = prev.cols, h = prev.rows;
-    while (count <= maxLevel && canReduce(w, h, window)) {
-        w = half(w);
-        h = half(h);
-        if (remaining / 2 / h < size_t(w)) throw std::bad_alloc();
-        remaining -= 2 * size_t(w) * h;
-        ++count;
-    }
-
+    const auto layout = detail::pyramidLayout({prev.cols, prev.rows}, window, maxLevel);
+    const int count = layout.count;
+    const size_t bytes = layout.bytes;
+    if (bytes > cache.limit_) throw std::bad_alloc();
     auto cursor = cache.buffer_;
     if (cursor && count > 1) {
         // 两帧的输入都要保留到跟踪结束。写入前排除与像素区相交的图像。
-        const auto end = cursor + (cache.limit_ - remaining);
+        const auto end = cursor + bytes;
         const std::less_equal<const uint8_t *> before;
         for (auto image : {&prev, &next})
             MYCV_ASSERT(before(end, image->data) ||
@@ -349,7 +362,7 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
             constexpr int maxCount = std::numeric_limits<int>::digits;
             externalLevels<maxCount>(prev, next, cursor, count, workspace, track);
         }
-        cache.externalBytes_ = cache.limit_ - remaining;
+        cache.externalBytes_ = bytes;
         return;
     }
     auto &a = cache.a_;

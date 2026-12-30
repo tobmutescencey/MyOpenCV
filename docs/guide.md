@@ -634,9 +634,34 @@ while (camera.read(frame)) {
 - `estimateGlobalMotion(previous, current)` 接受同尺寸的灰度或 BGR 图。宽至少 640 且高至少 480 时优先在半分辨率层检测 Shi-Tomasi 角点，坐标乘二映回原图。候选少于 8 个或运动拟合失败时回退到原图选点。小图直接在原图选点。双向 LK 仍跟踪到原分辨率，以 2 像素阈值估计主导运动。至少需要 8 个内点，且占筛选后匹配的一半以上（含一半）。
 - `process(frame, stable)` 复用同尺寸、同类型的输出，包括 ROI。若要保留旧结果，可用 `stable.clone()` 或返回值接口 `auto result = stabilizer.process(frame)`。原地或交叠写入在重采样时需要输入快照，低内存场景优先使用独立输出。见 [720p 逐帧内存实测](benchmarks/README.md#防抖逐帧内存与三行选点)。
 - 双向光流筛选时，按原顺序把有效匹配写回输入点列和正向跟踪点列的前端。相似变换估计在同一次调用内交替使用两份内点表。见[防抖分配次数](benchmarks/README.md#防抖分配次数)。
-- 防抖实例复用两帧的灰度与金字塔缓冲区，双向光流共享层数据。输入帧可在调用后改写。重置或分辨率变化会释放旧缓存。详见[实测开销](benchmarks/README.md#防抖金字塔复用)。
+- 防抖实例复用两帧的灰度与金字塔缓冲区，双向光流共享层数据。输入帧可在调用后改写。重置或分辨率变化会清空旧历史，外部像素绑定继续有效。详见[实测开销](benchmarks/README.md#防抖金字塔复用)。
 - `VideoStabilizer` 逐帧处理 U8C1 或 U8C3。每路视频使用独立实例。历史权重范围为 [0,1)，越高抖动抑制越强，平移跟随越慢。默认 0.85。按图像中心平滑位移、旋转角和对数尺度。调用 `correction()` 可获取当前输入到输出的变换。
 - 首帧、分辨率变化或运动估计失败时返回原帧副本并清空补偿。切换视频源时调用 `reset()`。画面保持原尺寸，边缘以镜像补齐，较大抖动可能出现重复纹理。大面积运动前景、视差或滚动快门畸变可能降低效果。
+
+### 防抖外部存储
+
+默认实例按需分配像素。需要预先安排存储时，可用 `requiredPixelBytes` 查询两帧灰度图及降采样层的合计容量。与独立 LK 不同，防抖必须跨调用保留原尺寸灰度，调用者可以在返回后改写输入帧。
+
+```cpp
+// 适用于 1280×720 的单路串行视频。一次创建，跨帧复用。
+struct Stabilize720 {
+    std::vector<uint8_t> pixels = std::vector<uint8_t>(
+        mycv::VideoStabilizer::requiredPixelBytes({1280, 720}));
+    alignas(std::max_align_t) std::byte scratch[25600];
+    mycv::VideoStabilizer stabilizer{pixels.data(), pixels.size(), 0.85};
+
+    void process(const mycv::Mat& frame, mycv::Mat& dst) {
+        mycv::Workspace work(scratch, sizeof scratch);
+        stabilizer.process(frame, dst, work);
+    }
+};
+```
+
+- 初始化时预留 2,448,000 字节像素区和 25,600 字节临时区。可用静态存储或设备专用内存替代示例的向量。像素区须独占、可写、地址稳定，直到实例不再使用它。避免在小线程栈上建立含大数组的对象。
+- `process(frame, dst, work)` 只在本次建塔和双向跟踪时使用 work。可在多路串行任务间共享临时区，各路分别保留像素区。两参数版本继续使用实例内部的工作空间，`workspace()` 只报告内部统计。
+- 像素区、临时区、输入和输出应分别准备。输入和输出之间可以交叠，但可能产生快照。像素区容量不足抛出 `std::bad_alloc`，在改变历史前失败。固定 Workspace 不足也会抛出该异常，可换用足够的工作空间重试同尺寸帧。
+- `reset()` 清除轨迹并保留外部绑定。复制构造和复制赋值产生使用自有存储的独立历史，复制外部像素会申请内存。移动转移绑定。不要在两个同时活动的实例间共用同一像素区。
+- 输出、层表、角点候选、跟踪点集、拟合和补偿矩阵仍可分配。设备选型时应计入切镜回退的峰值，详见[外部与默认模式对照](benchmarks/memory.md#防抖外部存储)。
 
 ## HighGUI 实时预览
 

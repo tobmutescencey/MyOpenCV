@@ -76,7 +76,7 @@ cmake --build build/release --target sample_video
 MyOpenCV 按数据的使用时间分开管理图像、算子临时区和跨帧缓存。算子共享行调度，各自保留边界处理和舍入规则。[与传统实现的对比](docs/architecture.md#与传统实现的对比)列出了各方案的适用条件。[720p 处理示例](docs/architecture.md#一段可运行的预算验证)展示了融合降采样和方框滤波如何共用 26,880 字节临时区。
 
 - [Mat::wrap](docs/guide.md#借用外部像素) 可直接读写外部图像缓冲区，支持行填充。独立光流使用[外部金字塔、固定工作空间和预留的输出向量](docs/guide.md#首次跟踪的存储准备)时，三种测试尺寸从首次跟踪起均未观测到新增 C++ 堆申请。
-- [工作空间](docs/guide.md#复用临时缓冲区)支持动态缓存和外部固定缓冲，可限制方框滤波、缩放、融合降采样及稀疏光流的临时向量用量。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。合成序列的逐帧开销见[防抖分配分析](docs/benchmarks/README.md#防抖分配次数)。
+- [工作空间](docs/guide.md#复用临时缓冲区)支持动态缓存和外部固定缓冲，可限制方框滤波、缩放、融合降采样及稀疏光流的临时向量用量。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。[防抖外部存储](docs/guide.md#防抖外部存储)可指定两帧灰度金字塔的像素区，另传固定 Workspace 限制降采样和光流的临时向量。
 - [行流水线](docs/guide.md#行流水线)用环形缓存保存滤波需要的行。`pyrDownGray` 融合灰度转换和降采样，省去整幅中间灰度图。
 - [ORB 逐行选点](docs/benchmarks/README.md#orb-逐行选点)只在 FAST 候选位置计算 Harris 分数，每层按配额保留最强点。
 - [Canny 边缘连接](docs/benchmarks/README.md#canny-八邻域连接)借用标记图记录搜索路径。720p 随机纹理的额外分配峰值从 6.91 MiB 降至 0.91 MiB。

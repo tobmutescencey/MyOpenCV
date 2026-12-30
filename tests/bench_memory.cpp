@@ -224,33 +224,45 @@ void flow(int w, int h) {
     CHECK(std::count(status.begin(), status.end(), 1) > 90);
 }
 
-void video(int w, int h) {
+void video(int w, int h, bool external) {
     auto src = gaussianBlur(makeRandomBGR(h, w + 3, 317), {5, 5}, 1.2);
     auto a = src.colRange(0, w), b = src.colRange(3, w + 3);
-    measure("motion", a, [&] { CHECK(!estimateGlobalMotion(a, b).empty()); });
-    VideoStabilizer stab;
+    if (!external) measure("motion", a, [&] { CHECK(!estimateGlobalMotion(a, b).empty()); });
+    std::vector<uint8_t> pixels(external ? VideoStabilizer::requiredPixelBytes({w, h}) : 0);
+    std::vector<std::byte> scratch(external ? 20 * w : 0);
+    Workspace fixed(scratch.data(), scratch.size());
+    auto stab = external ? VideoStabilizer(pixels.data(), pixels.size()) : VideoStabilizer();
     Mat dst;
-    measure("first", a, [&] { stab.process(a, dst); });
-    measure("second", b, [&] { stab.process(b, dst); });
+    auto process = [&](const Mat &frame) {
+        if (external)
+            stab.process(frame, dst, fixed);
+        else
+            stab.process(frame, dst);
+    };
+    measure(external ? "external_first" : "first", a, [&] { process(a); });
+    measure(external ? "external_second" : "second", b, [&] { process(b); });
+    if (external) CHECK(requested < size_t(w) * h);
     CHECK(!stab.correction().empty());
-    stab.process(a, dst);
+    process(a);
     const size_t state = live.load();
-    measure("tracking", b, [&] { stab.process(b, dst); });
+    measure(external ? "external_tracking" : "tracking", b, [&] { process(b); });
     // 合成平移序列的申请次数回归，给不同标准库的容器增长策略留余量。
     CHECK(calls <= 120);
     CHECK(!stab.correction().empty());
     CHECK(live == state);
     for (int i = 0; i < 10; ++i) {
-        stab.process(i % 2 ? b : a, dst);
+        process(i % 2 ? b : a);
         CHECK(live == state);
     }
     src.setTo(0);
-    measure("cut", a, [&] { stab.process(a, dst); });
+    measure(external ? "external_cut" : "cut", a, [&] { process(a); });
     CHECK(calls <= 120);
     CHECK(stab.correction().empty());
-    measure("blank", b, [&] { stab.process(b, dst); });
+    measure(external ? "external_blank" : "blank", b, [&] { process(b); });
     CHECK(stab.correction().empty());
-    measure("reset", a, [&] { stab.reset(); });
+    if (external) CHECK(stab.workspace().allocations() == 0);
+    measure(external ? "external_reset" : "reset", a, [&] { stab.reset(); });
+    if (external) CHECK(fixed.allocations() == 0 && fixed.peakBytes() == scratch.size());
     CHECK(stab.workspace().reservedBytes() == 0);
 }
 } // namespace
@@ -277,7 +289,9 @@ int main() {
         CHECK(live == baseline);
         flow(s.width, s.height);
         CHECK(live == baseline);
-        video(s.width, s.height);
+        video(s.width, s.height, false);
+        CHECK(live == baseline);
+        video(s.width, s.height, true);
         CHECK(live == baseline);
     }
     return g_failed ? 1 : 0;

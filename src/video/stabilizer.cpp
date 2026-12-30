@@ -1,6 +1,8 @@
 #include "../core/workspace.hpp"
 #include "flow_internal.hpp"
 #include <cmath>
+#include <functional>
+#include <limits>
 #include <mycv/core/check.hpp>
 #include <mycv/core/linalg.hpp>
 #include <mycv/imgproc/color.hpp>
@@ -8,6 +10,7 @@
 #include <mycv/imgproc/geom.hpp>
 #include <mycv/video/stabilizer.hpp>
 #include <mycv/video/tracking.hpp>
+#include <utility>
 
 namespace mycv {
 namespace {
@@ -69,8 +72,19 @@ Mat fitMotion(Workspace &workspace, const detail::Pyramid &a, const detail::Pyra
     return motion;
 }
 
-Mat estimate(Workspace &workspace, detail::Pyramid &a, detail::Pyramid &b) {
-    if (a.size() == 1) detail::downsample(a, workspace);
+Mat estimate(Workspace &workspace, detail::Pyramid &a, detail::Pyramid &b, bool external = false) {
+    auto build = [&](detail::Pyramid &levels) {
+        const auto &gray = levels.front();
+        auto storage = external ? gray.data + size_t(gray.rows) * gray.cols : nullptr;
+        try {
+            detail::downsample(levels, workspace, {21, 21}, 3, storage);
+        } catch (...) {
+            // 下次调用以层数判断历史是否完整，不能留下半座金字塔。
+            levels.resize(1);
+            throw;
+        }
+    };
+    if (a.size() == 1) build(a);
     // 只降低选点分辨率。pyrDown 采样偶数坐标，奇数尺寸也使用精确的两倍映射。
     const bool large = a.size() > 1 && a[0].cols >= 640 && a[0].rows >= 480;
     bool currentReady = false;
@@ -85,7 +99,7 @@ Mat estimate(Workspace &workspace, detail::Pyramid &a, detail::Pyramid &b) {
             }
         }
         if (!currentReady) {
-            detail::downsample(b, workspace);
+            build(b);
             currentReady = true;
         }
         auto motion = fitMotion(workspace, a, b, points);
@@ -107,6 +121,54 @@ VideoStabilizer::VideoStabilizer(double smoothing) : smoothing_(smoothing) {
     MYCV_ASSERT(smoothing >= 0 && smoothing < 1);
 }
 
+static detail::PyramidLayout stabilizerLayout(Size size) {
+    MYCV_ASSERT(size.width > 0 && size.height > 0);
+    auto layout = detail::pyramidLayout(size);
+    auto remaining = std::numeric_limits<size_t>::max() - layout.bytes;
+    if (remaining / 2 / size.height < size_t(size.width)) throw std::bad_alloc();
+    layout.bytes += 2 * size_t(size.width) * size.height;
+    return layout;
+}
+
+size_t VideoStabilizer::requiredPixelBytes(Size size) { return stabilizerLayout(size).bytes; }
+
+VideoStabilizer::VideoStabilizer(void *pixels, size_t capacity, double smoothing)
+    : VideoStabilizer(smoothing) {
+    MYCV_ASSERT(pixels);
+    pixels_ = static_cast<uint8_t *>(pixels);
+    capacity_ = capacity;
+}
+
+VideoStabilizer::VideoStabilizer(const VideoStabilizer &other)
+    : smoothing_(other.smoothing_), previous_(other.previous_), correction_(other.correction_) {
+    // 只需保留历史。自有像素由写入时的共享检查保护，借用像素须立即脱离。
+    if (other.pixels_)
+        for (auto &level : previous_)
+            level = level.clone();
+}
+
+VideoStabilizer &VideoStabilizer::operator=(const VideoStabilizer &other) {
+    if (this != &other) *this = VideoStabilizer(other);
+    return *this;
+}
+
+VideoStabilizer::VideoStabilizer(VideoStabilizer &&other) noexcept : smoothing_(other.smoothing_) {
+    *this = std::move(other);
+}
+
+VideoStabilizer &VideoStabilizer::operator=(VideoStabilizer &&other) noexcept {
+    if (this != &other) {
+        reset();
+        smoothing_ = other.smoothing_;
+        pixels_ = std::exchange(other.pixels_, nullptr);
+        capacity_ = std::exchange(other.capacity_, 0);
+        previous_ = std::move(other.previous_);
+        scratch_ = std::move(other.scratch_);
+        correction_ = std::move(other.correction_);
+    }
+    return *this;
+}
+
 void VideoStabilizer::reset() {
     workspace_.release();
     previous_.clear();
@@ -120,20 +182,42 @@ Mat VideoStabilizer::process(const Mat &frame) {
     return dst;
 }
 
-void VideoStabilizer::process(const Mat &frame, Mat &dst) {
+void VideoStabilizer::process(const Mat &frame, Mat &dst) { process(frame, dst, workspace_); }
+
+void VideoStabilizer::process(const Mat &frame, Mat &dst, Workspace &work) {
     MYCV_ASSERT(!frame.empty() && (frame.type == U8C1 || frame.type == U8C3));
+    detail::PyramidLayout layout;
+    if (pixels_) {
+        layout = stabilizerLayout({frame.cols, frame.rows});
+        if (layout.bytes > capacity_) throw std::bad_alloc();
+        const std::less_equal<const uint8_t *> before;
+        auto separate = [&](const Mat &image) {
+            return image.empty() || before(pixels_ + layout.bytes, image.data) ||
+                   before(image.ptr(image.rows - 1) + size_t(image.cols) * elemSize(image.type),
+                          pixels_);
+        };
+        MYCV_ASSERT(separate(frame) && separate(dst));
+    }
     if (!previous_.empty() && (previous_[0].rows != frame.rows || previous_[0].cols != frame.cols))
         reset();
+    if (pixels_) scratch_.reserve(layout.count);
     if (scratch_.empty()) scratch_.emplace_back();
     Mat &gray = scratch_.front();
-    if (gray.owner.use_count() > 1) gray.release();
+    if (pixels_) {
+        // 两个连续区交替读写，第 0 层之后紧接该帧的降采样层。
+        const size_t stride = layout.bytes / 2;
+        const bool second = !previous_.empty() && previous_[0].data == pixels_;
+        gray = Mat::wrap(frame.rows, frame.cols, U8C1, second ? pixels_ + stride : pixels_, stride);
+    } else if (gray.owner.use_count() > 1) {
+        gray.release();
+    }
     if (frame.type == U8C1)
         frame.copyTo(gray);
     else
         cvtColor(frame, gray, COLOR_BGR2GRAY);
 
     Mat motion;
-    if (!previous_.empty()) motion = estimate(workspace_, previous_, scratch_);
+    if (!previous_.empty()) motion = estimate(work, previous_, scratch_, pixels_ != nullptr);
     // 未到达建塔步骤时，旧的低分辨率层不能作为新帧的参考。
     if (motion.empty()) scratch_.resize(1);
     previous_.swap(scratch_);

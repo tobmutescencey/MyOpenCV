@@ -258,6 +258,18 @@ void tracking(Size size, bool measureReuse = false) {
             useB = !useB;
         });
         require(!stabilizer.correction().empty(), "stabilize_reuse");
+        stabilizer.reset();
+        std::vector<uint8_t> pixels(VideoStabilizer::requiredPixelBytes(size));
+        std::vector<std::byte> scratch(20 * w);
+        Workspace fixed(scratch.data(), scratch.size());
+        VideoStabilizer external(pixels.data(), pixels.size());
+        external.process(a, output, fixed);
+        useB = true;
+        measure("stabilize_external", size, "mycv", [&] {
+            external.process(useB ? b : a, output, fixed);
+            useB = !useB;
+        });
+        require(!external.correction().empty(), "stabilize_external");
     }
 }
 

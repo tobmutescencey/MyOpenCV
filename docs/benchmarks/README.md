@@ -579,3 +579,17 @@ GCC 15.2 Release，开启 MYCV_MEMORY_STATS。设置 OMP_NUM_THREADS、OPENBLAS_
 | 外部像素缓存 | 6.2701 | 6.2462 |
 
 计时中的两种缓存复用动态 Workspace，覆盖稳态调用。外部模式的时间差小于轮间波动。首次申请次数由另一个程序 bench_memory 在固定 Workspace 下测量。
+
+## 防抖外部存储
+
+[原始计时](stabilizer-external-time.csv) · [内存对照](memory.md#防抖外部存储)
+
+GCC 15.2 Release，开启内存统计，OpenMP、OpenBLAS 和 MKL 各限单线程，关闭 OpenMP 动态调整。交替运行 `taskset -c 0 build/stab-before/tests/bench --stabilizer` 和使用 `build/stab-after` 的同一命令。720p 平移序列，预热 3 次，每轮采样 21 次。表中为三轮 P50 的中位数。
+
+| 工作方式 | b29117a，ms | 当前，ms |
+|---|---:|---:|
+| 返回新输出 | 35.719 | 35.551 |
+| 复用输出，默认存储 | 35.697 | 35.469 |
+| 复用输出，外部像素与固定 Workspace | — | 35.549 |
+
+当前两种复用输出的路径相差约 0.08 ms，小于轮间波动。计时覆盖稳定跟踪，初始化、切镜和重置的内存开销由独立的 `bench_memory` 记录。

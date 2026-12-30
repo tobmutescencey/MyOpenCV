@@ -1,5 +1,6 @@
 #include "test_utils.hpp"
 #include <cmath>
+#include <utility>
 #include <mycv/mycv.hpp>
 
 using namespace mycv;
@@ -89,8 +90,71 @@ static void testOutputReuse(const Mat &first, const Mat &next) {
     CHECK(dst.type == U8C1 && dst.rows == 5 && dst.cols == 7 && reuse.correction().empty());
 }
 
+static void testExternal() {
+    constexpr size_t bytes = 2 * (419 * 319 + 210 * 160 + 105 * 80 + 53 * 40);
+    CHECK(VideoStabilizer::requiredPixelBytes({419, 319}) == bytes);
+    CHECK(VideoStabilizer::requiredPixelBytes({21, 19}) == 2 * 21 * 19);
+    CHECK(VideoStabilizer::requiredPixelBytes({1280, 720}) == 2448000);
+    CHECK_THROWS(VideoStabilizer::requiredPixelBytes({0, 1}));
+    CHECK_THROWS(VideoStabilizer(nullptr, bytes));
+    auto src = gaussianBlur(makeRandomBGR(319, 422, 317), {5, 5}, 1.2);
+    auto a = src.colRange(0, 419), b = src.colRange(3, 422);
+    auto gray = cvtColor(a, COLOR_BGR2GRAY);
+    std::vector<uint8_t> memory(bytes + 2, 77);
+    auto data = memory.data() + 1;
+    VideoStabilizer external(data, bytes), shortPixels(data, bytes - 1), reference;
+    alignas(std::max_align_t) std::byte scratch[8400];
+    Workspace work(scratch, sizeof scratch), small(scratch, sizeof scratch - 1);
+    Mat dst;
+    CHECK(throwsAs<std::bad_alloc>([&] { shortPixels.process(a, dst, work); }));
+    Mat overlap = Mat::wrap(319, 419, U8C1, data, bytes);
+    CHECK_THROWS(external.process(overlap, dst, work));
+    CHECK_THROWS(external.process(a, overlap, work));
+
+    auto check = [&](const Mat &frame) {
+        external.process(frame, dst, work);
+        CHECK(norm(dst, reference.process(frame), NORM_INF) == 0);
+        auto got = external.correction(), expected = reference.correction();
+        CHECK(got.empty() == expected.empty());
+        if (!expected.empty()) CHECK(norm(got, expected, NORM_INF) == 0);
+        CHECK(memory.front() == 77 && memory.back() == 77);
+    };
+    check(a);
+    // 首次建塔中途失败，重试时必须从上次成功的原图重新建塔。
+    CHECK(throwsAs<std::bad_alloc>([&] { external.process(b, dst, small); }));
+    check(b);
+    CHECK(!external.correction().empty());
+    CHECK(work.peakBytes() == sizeof scratch && external.workspace().allocations() == 0);
+    auto before = external.correction();
+    auto larger = Mat::zeros(320, 420, U8C1);
+    CHECK(throwsAs<std::bad_alloc>([&] { external.process(larger, dst, work); }));
+    CHECK(throwsAs<std::bad_alloc>([&] { external.process(gray, dst, small); }));
+    CHECK(norm(external.correction(), before, NORM_INF) == 0);
+    check(gray);
+
+    auto copy = external;
+    VideoStabilizer assigned;
+    assigned = external;
+    auto moved = std::move(external);
+    external = std::move(moved);
+    check(b);
+    auto expected = dst.clone();
+    auto blank = Mat::zeros(319, 419, U8C1);
+    check(blank);
+    check(blank);
+    CHECK(norm(copy.process(b), expected, NORM_INF) == 0);
+    CHECK(norm(assigned.process(b), expected, NORM_INF) == 0);
+    check(Mat::zeros(12, 12, U8C1));
+    external.reset();
+    reference.reset();
+    check(a);
+    check(b);
+    CHECK(throwsAs<std::bad_alloc>([&] { external.process(larger, dst, work); }));
+}
+
 int main() {
     testSimilarity();
+    testExternal();
     auto texture = gaussianBlur(makeRandomBGR(300, 460, 317), {5, 5}, 1.2);
     auto view = [&](int dx) { return texture.roi({70 - dx, 30, 320, 240}); };
     auto first = view(0);
