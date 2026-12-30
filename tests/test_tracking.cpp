@@ -1,5 +1,6 @@
 #include "test_utils.hpp"
 #include <cmath>
+#include <limits>
 #include <mycv/mycv.hpp>
 
 using namespace mycv;
@@ -114,8 +115,34 @@ int main() {
     CHECK(external.pixelBytes() == 0);
     run(external, work, 1);
     run(external, work);
+    run(external, work, 0);
+    CHECK(external.pixelBytes() == 0);
+    run(external, work);
+    // 窗口高度限制实际层数，即使请求更多层也不应越界。
+    run(external, work, std::numeric_limits<int>::max());
+    CHECK(external.pixelBytes() == bytes);
     LKCache alias(moved.data, bytes);
     CHECK_THROWS(run(alias, work));
+
+    // 769 向上取半八次为 4，配合 3×3 窗口最多得到含原图的九层。
+    auto large = cvtColor(makeRandomBGR(769, 769, 93), COLOR_BGR2GRAY);
+    auto shifted = warpAffine(large, shift, {769, 769}, INTER_LINEAR, BORDER_REFLECT_101);
+    std::vector<uint8_t> area(769 * 769);
+    LKCache deep(area.data(), area.size());
+    for (int level : {4, 7, 8, 9, 3}) {
+        Points reference, result;
+        std::vector<uint8_t> valid, actual;
+        std::vector<float> residual, measured;
+        calcOpticalFlowPyrLK(large, shifted, initial, reference, valid, residual, {3, 3}, level);
+        calcOpticalFlowPyrLK(large, shifted, initial, result, actual, measured, work, deep,
+                             {3, 3}, level);
+        size_t expected = 0;
+        for (int side = 385, i = 1; i <= level && side > 3; ++i, side = (side + 1) / 2)
+            expected += 2 * side * side;
+        CHECK(deep.pixelBytes() == expected && actual == valid && measured == residual);
+        for (size_t i = 0; i < result.size(); ++i)
+            CHECK(result[i].x == reference[i].x && result[i].y == reference[i].y);
+    }
 
     // 连续裁剪同一张图形成 12 步运动，逐帧传递结果，再反向追踪回初始帧。
     auto sequence = [&](int frame) { return src.roi({40 - 2 * frame, 10 + frame, 360, 280}); };

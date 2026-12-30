@@ -589,7 +589,26 @@ mycv::calcOpticalFlowPyrLK(prev, next, points, tracked, status, error, work, cac
 - 有点待跟踪时先核对预算。超限抛出 `std::bad_alloc` 并保留已有缓存。零预算可用 `maxLevel = 0`。空点集会清空输出并保留缓存。
 - `pixelBytes()` 返回当前保留的像素字节数。`release()` 释放像素和层表并保留预算。切换尺寸后按新层级重新使用或分配存储。详见[计算方法和实测](benchmarks/memory.md#双帧金字塔缓存)。
 
-也可将上例的缓存改为 `mycv::LKCache cache(pixels, bytes);`，由调用者提供连续可写的灰度像素区，720p 默认配置需要 604,800 字节。两帧各层紧密排列，超限抛出 `std::bad_alloc`，不会为像素另行申请内存。缓冲区须在缓存使用期间保持有效且独占，与输入帧、输出向量和工作空间分开。输入地址跨度与所用像素区交叠时会拒绝调用。`release()` 清空层表并保留绑定。层表首次建立或增长仍可能分配，见[外部像素实测](benchmarks/memory.md#外部像素存储)。
+也可将上例的缓存改为 `mycv::LKCache cache(pixels, bytes);`，由调用者提供连续可写的灰度像素区，720p 默认配置需要 604,800 字节。两帧各层紧密排列，超限抛出 `std::bad_alloc`，不会为像素另行申请内存。缓冲区须在缓存使用期间保持有效且独占，与输入帧、输出向量和工作空间分开。输入地址跨度与所用像素区交叠时会拒绝调用。外部模式的 `pixelBytes()` 表示最近一次成功处理非空点集所用的降采样像素字节数。`release()` 清零该数值并保留外部绑定。
+
+### 首次跟踪的存储准备
+
+外部模式的层表由本次调用的局部数组保存。下面的函数适用于两张 1280×720 的 U8C1 图像、默认窗口和层级。示例使用静态存储，限单路串行调用。
+
+```cpp
+void track720(const mycv::Mat& prev, const mycv::Mat& next,
+              const std::vector<mycv::Point2f>& points,
+              std::vector<mycv::Point2f>& tracked,
+              std::vector<uint8_t>& status, std::vector<float>& error) {
+    static uint8_t pixels[604800];
+    alignas(std::max_align_t) static std::byte scratch[25600];
+    mycv::Workspace work(scratch, sizeof scratch);
+    mycv::LKCache cache(pixels, sizeof pixels);
+    mycv::calcOpticalFlowPyrLK(prev, next, points, tracked, status, error, work, cache);
+}
+```
+
+在初始化阶段对 `tracked`、`status`、`error` 分别调用 `reserve(maxPoints)`，使容量覆盖每帧的点数。预留容量本身可能申请内存。超过点数上限时，普通输出向量仍会扩容。调用者应单独核算输入图像、点集和线程栈。部署前按目标编译器、窗口与实际层数核对[局部层表栈用量](benchmarks/memory.md#光流局部层表)。
 
 ## 视频防抖
 

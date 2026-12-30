@@ -206,11 +206,20 @@ void flow(int w, int h) {
     CHECK(calls == 0 && requested == 0);
     cache.release();
     std::vector<uint8_t> buffer(pixels);
+    // 输出只预留容量，外部缓存和固定工作空间均未使用过。
+    next.clear();
+    status.clear();
+    errors.clear();
+    Workspace fresh(storage.data(), storage.size());
     LKCache external(buffer.data(), buffer.size());
-    auto borrowed = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fixed, external); };
+    auto borrowed = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fresh, external); };
     measure("lk_external_init", a, borrowed);
-    CHECK(calls == 2 && external.pixelBytes() == pixels);
+    CHECK(calls == 0 && requested == 0 && external.pixelBytes() == pixels);
     measure("lk_external_warm", a, borrowed);
+    CHECK(calls == 0 && requested == 0);
+    external.release();
+    fresh.release();
+    borrowed();
     CHECK(calls == 0 && requested == 0);
     CHECK(std::count(status.begin(), status.end(), 1) > 90);
 }

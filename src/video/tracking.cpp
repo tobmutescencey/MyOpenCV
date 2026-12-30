@@ -220,17 +220,74 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
                          window, maxLevel, maxIterations, epsilon, minEigenvalue);
 }
 
+static void trackPair(Workspace &workspace, const Mat *a, const Mat *b, int count,
+                      const std::vector<Point2f> &prevPoints, std::vector<Point2f> &nextPoints,
+                      std::vector<uint8_t> &status, std::vector<float> &error, Size window,
+                      int maxIterations, double epsilon, double minEigenvalue) {
+    const Mat &prev = a[0];
+    nextPoints = prevPoints;
+    status.assign(prevPoints.size(), 0);
+    error.assign(prevPoints.size(), std::numeric_limits<float>::infinity());
+    Tracker tracker(window, WorkspaceAccess::get(workspace));
+    for (size_t i = 0; i < prevPoints.size(); ++i) {
+        auto p = prevPoints[i];
+        if (!inside(prev, p.x, p.y)) continue;
+        double dx = 0, dy = 0;
+        for (int level = count - 1; level >= 0; --level) {
+            double x = std::ldexp(p.x, -level), y = std::ldexp(p.y, -level);
+            double u = x + 2 * dx, v = y + 2 * dy;
+            float residual;
+            bool ok = tracker.track(a[level], b[level], x, y, u, v, maxIterations, epsilon,
+                                    minEigenvalue, residual);
+            // 粗层纹理不足时保留已有位移，让更细一层重试。
+            dx = ok ? u - x : 2 * dx;
+            dy = ok ? v - y : 2 * dy;
+            if (level == 0 && ok) {
+                nextPoints[i] = {float(u), float(v)};
+                status[i] = 1;
+                error[i] = residual;
+            }
+        }
+    }
+}
+
+// 外部像素每次都要重算，层表只需活到跟踪结束。常用四层单独实例化。
+// 防止编译器合并栈帧，让浅层调用也承担最大层表的栈开销。
+template <int Capacity, class Track>
+#if defined(__GNUC__) || defined(__clang__)
+[[gnu::noinline]]
+#endif
+static void externalLevels(const Mat &prev, const Mat &next, uint8_t *cursor, int count,
+                           Workspace &workspace, Track track) {
+    Mat a[Capacity], b[Capacity];
+    a[0] = prev;
+    b[0] = next;
+    for (Mat *levels : {a, b}) {
+        for (int i = 1; i < count; ++i) {
+            const auto &src = levels[i - 1];
+            int cols = half(src.cols), rows = half(src.rows);
+            size_t bytes = size_t(cols) * rows;
+            levels[i] = Mat::wrap(rows, cols, U8C1, cursor, bytes);
+            cursor += bytes;
+            reduceLevel(src, levels[i], WorkspaceAccess::get(workspace));
+        }
+    }
+    track(a, b);
+}
+
 LKCache::LKCache(void *buffer, std::size_t capacity)
     : limit_(capacity), buffer_(static_cast<uint8_t *>(buffer)) {
     MYCV_ASSERT(buffer || !capacity);
 }
 
 void LKCache::release() noexcept {
+    externalBytes_ = 0;
     detail::Pyramid().swap(a_);
     detail::Pyramid().swap(b_);
 }
 
 std::size_t LKCache::pixelBytes() const noexcept {
+    if (buffer_) return externalBytes_;
     size_t bytes = 0;
     for (auto levels : {&a_, &b_})
         for (size_t i = 1; i < levels->size(); ++i)
@@ -275,6 +332,26 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
             MYCV_ASSERT(before(end, image->data) ||
                         before(image->ptr(image->rows - 1) + image->cols, cursor));
     }
+    if (cursor || count == 1) {
+        auto track = [&](const Mat *a, const Mat *b) {
+            trackPair(workspace, a, b, count, prevPoints, nextPoints, status, error, window,
+                      maxIterations, epsilon, minEigenvalue);
+        };
+        if (count == 1) {
+            cache.release();
+            track(&prev, &next);
+        } else if (count <= 4) {
+            externalLevels<4>(prev, next, cursor, count, workspace, track);
+        } else if (count <= 8) {
+            externalLevels<8>(prev, next, cursor, count, workspace, track);
+        } else {
+            // 正 int 尺寸每次向上取半，窗口至少为 3，实际层数有界。
+            constexpr int maxCount = std::numeric_limits<int>::digits;
+            externalLevels<maxCount>(prev, next, cursor, count, workspace, track);
+        }
+        cache.externalBytes_ = cache.limit_ - remaining;
+        return;
+    }
     auto &a = cache.a_;
     auto &b = cache.b_;
     // 尺寸变化时先释放两侧旧像素，避免新旧分辨率短暂共存。
@@ -283,16 +360,6 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
             ((*levels)[1].cols != half(prev.cols) || (*levels)[1].rows != half(prev.rows)))
             levels->clear();
         levels->resize(count);
-        if (cursor) {
-            int cols = prev.cols, rows = prev.rows;
-            for (int i = 1; i < count; ++i) {
-                cols = half(cols);
-                rows = half(rows);
-                const size_t bytes = size_t(cols) * rows;
-                (*levels)[i] = Mat::wrap(rows, cols, U8C1, cursor, bytes);
-                cursor += bytes;
-            }
-        }
     }
     a[0] = prev;
     b[0] = next;
@@ -313,30 +380,7 @@ void detail::trackLevels(Workspace &workspace, const Pyramid &a, const Pyramid &
                          const std::vector<Point2f> &prevPoints, std::vector<Point2f> &nextPoints,
                          std::vector<uint8_t> &status, std::vector<float> &error, Size window,
                          int maxIterations, double epsilon, double minEigenvalue) {
-    const Mat &prev = a.front();
-    nextPoints = prevPoints;
-    status.assign(prevPoints.size(), 0);
-    error.assign(prevPoints.size(), std::numeric_limits<float>::infinity());
-    Tracker tracker(window, WorkspaceAccess::get(workspace));
-    for (size_t i = 0; i < prevPoints.size(); ++i) {
-        auto p = prevPoints[i];
-        if (!inside(prev, p.x, p.y)) continue;
-        double dx = 0, dy = 0;
-        for (int level = int(a.size()) - 1; level >= 0; --level) {
-            double x = std::ldexp(p.x, -level), y = std::ldexp(p.y, -level);
-            double u = x + 2 * dx, v = y + 2 * dy;
-            float residual;
-            bool ok = tracker.track(a[level], b[level], x, y, u, v, maxIterations, epsilon,
-                                    minEigenvalue, residual);
-            // 粗层纹理不足时保留已有位移，让更细一层重试。
-            dx = ok ? u - x : 2 * dx;
-            dy = ok ? v - y : 2 * dy;
-            if (level == 0 && ok) {
-                nextPoints[i] = {float(u), float(v)};
-                status[i] = 1;
-                error[i] = residual;
-            }
-        }
-    }
+    trackPair(workspace, a.data(), b.data(), int(a.size()), prevPoints, nextPoints, status, error,
+              window, maxIterations, epsilon, minEigenvalue);
 }
 } // namespace mycv

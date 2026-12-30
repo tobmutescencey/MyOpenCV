@@ -565,3 +565,17 @@ GCC 15.2 Release，开启 MYCV_MEMORY_STATS。设置 OMP_NUM_THREADS、OPENBLAS_
 | 外部像素缓存 | — | 6.2446 |
 
 各路径耗时接近，未观察到明显退化。
+
+## 光流局部层表
+
+[原始计时](levels-time.csv) · [分配与栈帧](memory.md#光流局部层表)
+
+基线 `6336350` 与局部层表版交替运行三轮。GCC 15.2 Release、内存统计开启，OpenMP、OpenBLAS 和 MKL 各限单线程，关闭 OpenMP 动态调整。用 `taskset -c 0 build/levels-after/tests/bench --stabilizer` 运行，基线目录为 `build/levels-before`。720p、180 个跟踪点，每轮预热 3 次、计时 21 次，取三轮 P50 的中位数。
+
+| 接口 | 旧版 ms | 局部层表版 ms |
+|---|---:|---:|
+| 默认 | 6.2702 | 6.2676 |
+| 自有像素缓存 | 6.2716 | 6.2565 |
+| 外部像素缓存 | 6.2701 | 6.2462 |
+
+计时中的两种缓存复用动态 Workspace，覆盖稳态调用。外部模式的时间差小于轮间波动。首次申请次数由另一个程序 bench_memory 在固定 Workspace 下测量。

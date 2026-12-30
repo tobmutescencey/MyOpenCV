@@ -34,7 +34,7 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
 class LKCache {
   public:
     explicit LKCache(std::size_t maxPixelBytes = std::size_t(-1)) : limit_(maxPixelBytes) {}
-    // 借用独占的连续像素区，层表仍由缓存管理。release 保留绑定。
+    // 借用独占的连续像素区，层表使用局部数组。release 保留绑定。
     LKCache(void *buffer, std::size_t capacity);
     LKCache(const LKCache &) = delete;
     LKCache &operator=(const LKCache &) = delete;
@@ -43,6 +43,7 @@ class LKCache {
 
   private:
     std::size_t limit_;
+    std::size_t externalBytes_ = 0;
     uint8_t *buffer_ = nullptr;
     std::vector<Mat> a_, b_;
     friend void calcOpticalFlowPyrLK(const Mat &, const Mat &, const std::vector<Point2f> &,
