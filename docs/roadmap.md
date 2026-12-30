@@ -16,7 +16,7 @@
 | 角点检测 | 三行响应缓存、有点数限制时分批筛选候选和缩小网格 | [候选存储上限](benchmarks/README.md#角点候选与间距网格) |
 | 计算后端 | 标量、编译器向量化和运行时 AVX2 分派 | [行内核](benchmarks/README.md#标量与-simd-行内核)、[Sobel](benchmarks/README.md#单方向-sobel)、[中值滤波](benchmarks/README.md#中值滤波) |
 
-[专项内存审计](benchmarks/memory.md)已在桌面端测量 24 个场景和三种分辨率。[Canny](benchmarks/README.md#canny-八邻域连接) 已将回溯方向写入标记图，临时存储只随图像尺寸变化。[ORB](benchmarks/README.md#orb-逐行选点) 已改用三行 FAST 分数、七行双向梯度和按层限额的候选堆。后续重点是细分防抖中小块内存的申请来源。
+[专项内存审计](benchmarks/memory.md)已在桌面端测量 24 个场景和三种分辨率。[Canny](benchmarks/README.md#canny-八邻域连接) 已将回溯方向写入标记图，临时存储只随图像尺寸变化。[ORB](benchmarks/README.md#orb-逐行选点) 已改用三行 FAST 分数、七行双向梯度和按层限额的候选堆。[防抖分配分析](benchmarks/README.md#防抖分配次数)已定位选点和拟合中的小块申请。720p 合成平移序列稳态每帧从 284 次降至 69 次，存活峰值保持不变。
 
 ### 尚待验证
 

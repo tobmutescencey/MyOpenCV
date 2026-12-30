@@ -1,4 +1,5 @@
 #include "../geometry/ransac.hpp"
+#include <algorithm>
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/geom.hpp>
@@ -46,8 +47,9 @@ struct Consensus {
 };
 
 bool consider(const Points &src, const Points &dst, const std::vector<int> &ids, double limit,
-              Consensus &best) {
-    Consensus trial;
+              Consensus &best, Consensus &trial) {
+    trial.ids.clear();
+    trial.cost = 0;
     if (!fit(src, dst, ids, trial.model)) return false;
     auto m = trial.model;
     for (int i = 0; i < int(src.size()); ++i) {
@@ -60,10 +62,9 @@ bool consider(const Points &src, const Points &dst, const std::vector<int> &ids,
             trial.cost += error;
         }
     }
-    if (!detail::betterConsensus(trial.ids.size(), trial.cost, best.ids.size(),
-                                 best.cost, 2))
+    if (!detail::betterConsensus(trial.ids.size(), trial.cost, best.ids.size(), best.cost, 2))
         return false;
-    best = std::move(trial);
+    std::swap(best, trial);
     return true;
 }
 } // namespace
@@ -84,7 +85,11 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
     mask.create(n, 1, U8C1);
     mask.setTo(0);
     if (n < 2) return {};
-    Consensus best;
+    // 两份内点表交替使用。限制初次预留量，避免为大量离群点提前申请空间。
+    Consensus best, trial;
+    const int initial = std::min(n, 256);
+    best.ids.reserve(initial);
+    trial.ids.reserve(initial);
     std::mt19937 rng(0x53494D);
     double limit = threshold * threshold;
     std::vector<int> pair(2);
@@ -93,15 +98,15 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
         pair[0] = std::uniform_int_distribution<int>(0, n - 1)(rng);
         pair[1] = std::uniform_int_distribution<int>(0, n - 2)(rng);
         if (pair[1] >= pair[0]) ++pair[1];
-        if (!consider(src, dst, pair, limit, best)) continue;
+        if (!consider(src, dst, pair, limit, best, trial)) continue;
         if (best.ids.size() == src.size()) break;
-        maxIters = detail::iterationLimit(n, int(best.ids.size()), 2, confidence,
-                                           maxIters);
+        maxIters = detail::iterationLimit(n, int(best.ids.size()), 2, confidence, maxIters);
     }
     if (best.ids.empty()) return {};
     for (int i = 0; i < 5; ++i) {
-        auto ids = best.ids;
-        if (!consider(src, dst, ids, limit, best) || best.ids == ids) break;
+        if (!consider(src, dst, best.ids, limit, best, trial)) break;
+        // 更新成功后，trial 保存上次的内点表。
+        if (best.ids == trial.ids) break;
     }
     for (int i : best.ids)
         mask.ptr(i)[0] = 1;

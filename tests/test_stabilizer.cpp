@@ -21,6 +21,23 @@ static void testSimilarity() {
         CHECK(std::abs(h.at<double>(j / 3, j % 3) - expected[j]) < 1e-5);
     for (int i = 0; i < 60; ++i)
         CHECK(mask.ptr(i)[0] == (i % 3 != 0));
+    // 两份内点表都需要扩容。交替的误匹配应被排除，重估后掩码仍按输入顺序。
+    src.clear();
+    dst.clear();
+    for (int i = 0; i < 800; ++i) {
+        float x = i % 40, y = i / 40;
+        src.push_back({x, y});
+        dst.push_back({x + (i % 2 ? 7.f : 100.f + i), y - 3});
+    }
+    h = estimateAffinePartial2D(src, dst, mask, .1);
+    CHECK(!h.empty() && mask.rows == 800);
+    if (!h.empty()) {
+        CHECK(std::abs(h.at<double>(0, 2) - 7) < 1e-8);
+        CHECK(std::abs(h.at<double>(1, 2) + 3) < 1e-8);
+    }
+    for (int i = 0; i < mask.rows; ++i)
+        CHECK(mask.ptr(i)[0] == i % 2);
+
     CHECK(!estimateAffinePartial2D({{0, 0}, {1, 0}}, {{0, 0}, {0, 1}}).empty());
     CHECK(estimateAffinePartial2D({{1, 1}, {1, 1}}, {{0, 0}, {2, 2}}, mask).empty());
     CHECK(sum(mask)[0] == 0);

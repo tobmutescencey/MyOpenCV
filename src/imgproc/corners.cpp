@@ -188,21 +188,36 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     int axis = int(std::ceil(std::sqrt(double(count))));
     cell = std::max(cell, 1 + (extent - 1) / axis);
     int cols = 1 + (src.cols - 1) / cell, rows = 1 + (src.rows - 1) / cell;
-    std::vector<std::vector<Point>> grid;
-    if (distance > 1) grid.resize(size_t(rows) * cols);
+    // 所有格子共用一张点表。索引从 1 开始，0 表示链尾，扩容后索引仍有效。
+    struct Entry {
+        Point point;
+        size_t previous;
+    };
+    std::vector<size_t> heads;
+    std::vector<Entry> entries;
+    std::vector<Point2f> result;
+    // 大配额或不限点数时，间距筛选可能只留下很少的点，限制初次预留量。
+    const size_t initial = std::min(count, size_t{256});
+    result.reserve(initial);
+    if (distance > 1) {
+        heads.resize(size_t(rows) * cols);
+        entries.reserve(initial);
+    }
     auto accept = [&](Candidate p) {
-        if (grid.empty()) return true;
+        if (heads.empty()) return true;
         int cx = p.x / cell, cy = p.y / cell;
         for (int y = std::max(0, cy - 1); y <= std::min(rows - 1, cy + 1); ++y)
             for (int x = std::max(0, cx - 1); x <= std::min(cols - 1, cx + 1); ++x)
-                for (auto q : grid[size_t(y) * cols + x]) {
+                for (size_t i = heads[size_t(y) * cols + x]; i; i = entries[i - 1].previous) {
+                    Point q = entries[i - 1].point;
                     double dx = p.x - q.x, dy = p.y - q.y;
                     if (dx * dx + dy * dy < distance * distance) return false;
                 }
-        grid[size_t(cy) * cols + cx].push_back({p.x, p.y});
+        auto &head = heads[size_t(cy) * cols + cx];
+        entries.push_back({{p.x, p.y}, head});
+        head = entries.size();
         return true;
     };
-    std::vector<Point2f> result;
     while (!candidates.empty()) {
         std::pop_heap(candidates.begin(), candidates.end(), weaker);
         auto p = candidates.back();
@@ -212,9 +227,7 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
         if (limit && result.size() == size_t(limit)) break;
     }
 #ifdef MYCV_MEMORY_STATS
-    lastCorners.gridBytes = grid.capacity() * sizeof(grid[0]);
-    for (const auto &bucket : grid)
-        lastCorners.gridBytes += bucket.capacity() * sizeof(Point);
+    lastCorners.gridBytes = heads.capacity() * sizeof(size_t) + entries.capacity() * sizeof(Entry);
 #endif
     return result;
 }

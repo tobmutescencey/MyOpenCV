@@ -171,6 +171,8 @@ void video(int w, int h) {
     stab.process(a, dst);
     const size_t state = live.load();
     measure("tracking", b, [&] { stab.process(b, dst); });
+    // 合成平移序列的申请次数回归，给不同标准库的容器增长策略留余量。
+    CHECK(calls <= 120);
     CHECK(!stab.correction().empty());
     CHECK(live == state);
     for (int i = 0; i < 10; ++i) {
@@ -179,6 +181,7 @@ void video(int w, int h) {
     }
     src.setTo(0);
     measure("cut", a, [&] { stab.process(a, dst); });
+    CHECK(calls <= 120);
     CHECK(stab.correction().empty());
     measure("blank", b, [&] { stab.process(b, dst); });
     CHECK(stab.correction().empty());

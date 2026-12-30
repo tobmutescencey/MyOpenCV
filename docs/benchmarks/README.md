@@ -9,7 +9,7 @@
 前两份 CSV 记录初始版本。后续各节按实验分组，同一节内比较相同负载。部分中间版本没有独立的 Git 标签，历史结果以随附 CSV 为准。复跑命令测量当前源码。
 
 - 图像算子可查阅[行流水线](#共用行调度的前后对照)、[标量与 SIMD](#标量与-simd-行内核)、[单方向 Sobel](#单方向-sobel)、[Canny](#canny-八邻域连接)、[ORB](#orb-逐行选点)和[中值滤波](#中值滤波)。
-- 视频处理可查阅[金字塔复用](#防抖金字塔复用)、[逐帧内存](#防抖逐帧内存与三行选点)和[角点候选](#角点候选与间距网格)。
+- 视频处理可查阅[金字塔复用](#防抖金字塔复用)、[逐帧内存](#防抖逐帧内存与三行选点)、[角点候选](#角点候选与间距网格)和[防抖分配次数](#防抖分配次数)。
 
 ## 初始基线分析
 
@@ -481,4 +481,45 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_DYNAMIC=FA
 taskset -c 0 "$d/tests/bench" --orb > "$d/orb.csv"
 "$d/tests/bench_memory" > "$d/memory.csv"
 awk -F, 'NR==1 || $1=="fast" || $1 ~ /^orb/' "$d/memory.csv" > "$d/orb-memory.csv"
+```
+
+## 防抖分配次数
+
+以 `1f0b62e` 为基线，沿用[内存基准](memory.md)的固定种子平移序列、输入视图和独立复用输出。以下统计单次调用中 C++ 普通和对齐分配的请求次数，包含 Mat 像素和控制块。首次建塔和切镜回退分开测量。
+
+| 尺寸 | 稳态跟踪 [优化前](alloc-before-memory.csv) → [优化后](alloc-after-memory.csv) | 切到空白帧 | 稳态总峰值，字节 |
+|---|---:|---:|---:|
+| 640×480 | 285 → 68 | 423 → 58 | 2,837,392 |
+| 1280×720 | 284 → 69 | 410 → 60 | 8,331,008 |
+| 1920×1080 | 280 → 70 | 414 → 62 | 18,626,760 |
+
+**720p 稳态归因**　另用临时程序在第 4 帧记录分配调用栈，以所属处理步骤分组。两版次数和累计字节均与独立内存基准一致。具体次数受标准库、编译选项和输入影响。
+
+| 步骤 | 优化前 | 优化后 | 实现 |
+|---|---:|---:|---|
+| [角点筛选](../../src/imgproc/corners.cpp) | 203 | 23 | 网格的每格向量改为格头索引和共享点表，结果向量按需预留 |
+| [双向 LK 和匹配筛选](../../src/video/stabilizer.cpp) | 24 | 6 | 保留两次跟踪的输出，直接在原点列和正向跟踪结果上压紧有效点对 |
+| [相似变换估计](../../src/imgproc/similarity.cpp) | 24 | 7 | 复用最优和试验内点表，以交换代替逐轮申请和复制 |
+| 平滑及仿射重采样 | 33 | 33 | 保持矩阵运算与采样顺序 |
+
+点表、选点结果和两份内点表首次各预留至多 256 个元素，覆盖防抖的 180 点上限。更大的点集仍能扩容，内存只在本次调用内使用。对很稀疏的有效点集，预留量可能超过实际需要。原始[网格容量实验](#角点候选与间距网格)的 720p 密集棋盘、间距 10、180 点场景中，网格容量从 5,136 降至 3,776 字节。
+
+720p 稳态申请次数减少 75.7%，累计请求从 447,656 降至 432,056 字节，减少 3.5%。三种尺寸的稳态总峰值均不变。720p 的额外峰值仍为 320,544 字节，主要由候选列表扩容时新旧存储同时存在导致。复用输出时四线程 P50 / P95 从 [19.279 / 19.579 ms](alloc-before.csv) 变为 [19.288 / 19.607 ms](alloc-after.csv)，没有观察到整帧提速。
+
+[选点测试](../../tests/test_corners.cpp)用完整排序和两两距离筛选作参照，覆盖超过初始容量的点集。[相似变换测试](../../tests/test_stabilizer.cpp)检查 800 个输入点的变换与掩码。另用两版静态库比较 300 组选点、300 组拟合和三种分辨率共 48 帧防抖结果，点序、掩码、矩阵和输出帧逐字节一致。
+
+复跑使用 GCC 15.2 Release，计时启用内存统计。每项预热 3 次、计时 21 次，完整运行两遍并保留第二遍。内存程序单独运行。
+
+```bash
+d=build/alloc
+cmake -S . -B "$d" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMYCV_BUILD_BENCH=ON -DMYCV_MEMORY_STATS=ON
+cmake --build "$d" --target bench bench_memory test_memory_stats
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_DYNAMIC=FALSE
+OMP_NUM_THREADS=1 "$d/tests/bench_memory" > "$d/all-memory.csv"
+awk -F, 'NR==1 || $1 ~ /^(corners180|dense180|motion|second|tracking|cut|blank)$/' \
+  "$d/all-memory.csv" > "$d/memory.csv"
+OMP_NUM_THREADS=1 "$d/test_memory_stats"
+OMP_NUM_THREADS=4 taskset -c 0-3 "$d/tests/bench" --stabilizer > /dev/null
+OMP_NUM_THREADS=4 taskset -c 0-3 "$d/tests/bench" --stabilizer > "$d/time.csv"
 ```

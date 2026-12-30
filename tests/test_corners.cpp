@@ -87,6 +87,9 @@ static void testBoundedSelection() {
         }
         checkSelection(board, {}, 3, harris, .01, 4, 1);
         checkSelection(board, {}, 3, harris, .01, 5, 0);
+        // 超过初始容量后，扩容前写入的网格索引仍需指向正确的点。
+        checkSelection(board, {}, 3, harris, .01, 2, 0);
+        checkSelection(board, {}, 3, harris, .01, 2, 350);
         checkSelection(board, {}, 3, harris, .01, 1e100, std::numeric_limits<int>::max());
     }
     // 多批弱候选之后才出现强响应，部分先前保留的点也会被最终阈值淘汰。

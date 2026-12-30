@@ -41,21 +41,26 @@ Mat smooth(const Mat &last, const Mat &motion, Size size, double weight) {
 }
 
 Mat fitMotion(Workspace &workspace, const detail::Pyramid &a, const detail::Pyramid &b,
-              const std::vector<Point2f> &points) {
-    std::vector<Point2f> tracked, back, src, dst;
+              std::vector<Point2f> &points) {
+    std::vector<Point2f> tracked, back;
     std::vector<uint8_t> forward, reverse;
     std::vector<float> error, reverseError;
     detail::trackLevels(workspace, a, b, points, tracked, forward, error);
     detail::trackLevels(workspace, b, a, tracked, back, reverse, reverseError);
+    // 原始选点和正向结果只用一次。按原顺序压到两段数组的前端，写位置不会超过读位置。
+    size_t kept = 0;
     for (size_t i = 0; i < points.size(); ++i) {
         if (!forward[i] || !reverse[i] || error[i] > 25 || reverseError[i] > 25) continue;
         if (std::hypot(points[i].x - back[i].x, points[i].y - back[i].y) > 1) continue;
-        src.push_back(points[i]);
-        dst.push_back(tracked[i]);
+        points[kept] = points[i];
+        tracked[kept] = tracked[i];
+        ++kept;
     }
-    if (src.size() < 8) return {};
+    if (kept < 8) return {};
+    points.resize(kept);
+    tracked.resize(kept);
     Mat mask;
-    auto motion = estimateAffinePartial2D(src, dst, mask, 2);
+    auto motion = estimateAffinePartial2D(points, tracked, mask, 2);
     if (motion.empty()) return {};
     int count = 0;
     for (int i = 0; i < mask.rows; ++i)
