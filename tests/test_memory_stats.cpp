@@ -112,7 +112,7 @@ int main() {
             CHECK(points.size() == size_t(limit));
             // 针对这两组尺寸做容量回归，允许标准库按不同倍率扩容。
             CHECK(stats.candidateBytes < size_t(image.rows) * image.cols * sizeof(float));
-            CHECK(stats.gridBytes < 16 * 1024);
+            CHECK(stats.gridBytes <= 320 * sizeof(size_t));
             if (std::string_view(name) == "dense")
                 CHECK(stats.candidateBytes <= size_t(image.rows) * 48);
         }

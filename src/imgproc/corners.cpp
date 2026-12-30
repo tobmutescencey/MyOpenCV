@@ -250,34 +250,35 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     int axis = int(std::ceil(std::sqrt(double(count))));
     cell = std::max(cell, 1 + (extent - 1) / axis);
     int cols = 1 + (src.cols - 1) / cell, rows = 1 + (src.rows - 1) / cell;
-    // 所有格子共用一张点表。索引从 1 开始，0 表示链尾，扩容后索引仍有效。
-    struct Entry {
-        Point point;
-        size_t previous;
-    };
-    std::vector<size_t> heads;
-    std::vector<Entry> entries;
+    // 链接与输出一一对应，索引从 1 开始，0 表示链尾。扩容不改变索引。
+    std::vector<size_t> heads, previous;
+    // 超出 float 连续精确表示的整数范围时，另存整数坐标用于间距判断。
+    const bool needExact = extent > (1 << 24);
+    std::vector<Point> exact;
     std::vector<Point2f> result;
     // 大配额或不限点数时，间距筛选可能只留下很少的点，限制初次预留量。
     const size_t initial = std::min(count, size_t{256});
     result.reserve(initial);
     if (distance > 1) {
         heads.resize(size_t(rows) * cols);
-        entries.reserve(initial);
+        previous.reserve(initial);
+        if (needExact) exact.reserve(initial);
     }
     auto accept = [&](Point p) {
         if (heads.empty()) return true;
         int cx = p.x / cell, cy = p.y / cell;
         for (int y = std::max(0, cy - 1); y <= std::min(rows - 1, cy + 1); ++y)
             for (int x = std::max(0, cx - 1); x <= std::min(cols - 1, cx + 1); ++x)
-                for (size_t i = heads[size_t(y) * cols + x]; i; i = entries[i - 1].previous) {
-                    Point q = entries[i - 1].point;
+                for (size_t i = heads[size_t(y) * cols + x]; i; i = previous[i - 1]) {
+                    Point q = needExact ? exact[i - 1]
+                                        : Point{int(result[i - 1].x), int(result[i - 1].y)};
                     double dx = p.x - q.x, dy = p.y - q.y;
                     if (dx * dx + dy * dy < distance * distance) return false;
                 }
         auto &head = heads[size_t(cy) * cols + cx];
-        entries.push_back({{p.x, p.y}, head});
-        head = entries.size();
+        previous.push_back(head);
+        if (needExact) exact.push_back(p);
+        head = previous.size();
         return true;
     };
     while (!candidates.empty()) {
@@ -293,7 +294,8 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
         if (limit && result.size() == size_t(limit)) break;
     }
 #ifdef MYCV_MEMORY_STATS
-    lastCorners.gridBytes = heads.capacity() * sizeof(size_t) + entries.capacity() * sizeof(Entry);
+    lastCorners.gridBytes = (heads.capacity() + previous.capacity()) * sizeof(size_t) +
+                            exact.capacity() * sizeof(Point);
 #endif
     return result;
 }
