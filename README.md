@@ -75,6 +75,7 @@ cmake --build build/release --target sample_video
 
 - [工作空间](docs/guide.md#复用临时缓冲区)复用方框滤波、缩放和稀疏光流的临时缓冲。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。
 - [行流水线](docs/guide.md#行流水线)用环形缓存保存滤波需要的行。`pyrDownGray` 融合灰度转换和降采样，省去整幅中间灰度图。
+- [Canny 边缘连接](docs/benchmarks/README.md#canny-八邻域连接)借用标记图记录搜索路径。720p 随机纹理的额外分配峰值从 6.91 MiB 降至 0.91 MiB。
 - [标量与 SIMD](docs/guide.md#标量与-simd-行内核)共用边界规则。x86-64 上的 GCC 和 Clang 构建可按 CPU 能力和行宽选择 AVX2 灰度、Sobel 和双向梯度内核。短行和尾部使用标量公式。
 
 下表为 Intel Core Ultra 7 356H、GCC 15.2 Release、单线程 1280×720 的 P50。各行对比同一算子的优化前后版本，复用输出。输入、原始样本和 P95 见各项报告。

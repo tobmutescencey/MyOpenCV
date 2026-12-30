@@ -81,18 +81,29 @@ template <class F> void measure(const char *name, const Mat &src, F run) {
 
 void images(int w, int h) {
     auto gray = cvtColor(makeRandomBGR(h, w, 317), COLOR_BGR2GRAY);
+    // 一张带边界的标记图、两行双向梯度和三行幅值。输入交叠也不需要快照。
+    const size_t cannyBytes = size_t(h + 2) * (w + 2) + 8 * w + 12 * (w + 2);
     {
         Mat dst(h, w, U8C1);
         measure("sobel", gray, [&] { sobel(gray, dst, 1, 0); });
         measure("median5", gray, [&] { medianBlur(gray, dst, 5); });
         measure("gaussian5", gray, [&] { gaussianBlur(gray, dst, {5, 5}, 1.2); });
         measure("canny_noise", gray, [&] { canny(gray, dst, 50, 150); });
+        CHECK(requested <= cannyBytes);
+        measure("canny_mixed_l2", gray, [&] { canny(gray, dst, 40, 400, true); });
+        CHECK(requested <= cannyBytes);
+        measure("canny_strong_only", gray, [&] { canny(gray, dst, 50, 50); });
+        CHECK(requested <= cannyBytes);
         Workspace work;
         measure("blur5_cold", gray, [&] { blur(gray, dst, {5, 5}, work); });
         CHECK(requested >= work.reservedBytes() && work.reservedBytes() > 0);
         measure("blur5_warm", gray, [&] { blur(gray, dst, {5, 5}, work); });
         CHECK(calls == 0);
         measure("blur5_inplace", dst, [&] { blur(dst, dst, {5, 5}, work); });
+        work.release();
+        gray.copyTo(dst);
+        measure("canny_inplace", dst, [&] { canny(dst, dst, 50, 150); });
+        CHECK(requested <= cannyBytes);
     }
     measure("fast", gray, [&] { CHECK(!fast(gray, 20).empty()); });
     measure("orb", gray, [&] { CHECK(!orb(gray).points.empty()); });
@@ -106,6 +117,7 @@ void images(int w, int h) {
     gray.setTo(0);
     Mat dst(h, w, U8C1);
     measure("canny_blank", gray, [&] { canny(gray, dst, 50, 150); });
+    CHECK(requested <= cannyBytes);
 }
 
 void reduction(int w, int h) {

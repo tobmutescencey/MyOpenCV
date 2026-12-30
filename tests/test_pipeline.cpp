@@ -1,8 +1,8 @@
 #include "../src/imgproc/row_pipeline.hpp"
 #include <algorithm>
 #include <cmath>
-#include <vector>
 #include <cstring>
+#include <vector>
 #include <mycv/core/check.hpp>
 #include <mycv/mycv.hpp>
 #include <random>
@@ -83,7 +83,61 @@ static void testMedian() {
             }
 }
 
+// 两次相等阈值分别得到候选和强边。用独立队列做八邻域广度优先搜索。
+static void checkHysteresis(const Mat &src, double low, double high, bool l2) {
+    auto candidates = canny(src, low, low, l2);
+    auto ref = canny(src, high, high, l2);
+    std::vector<Point> queue;
+    for (int y = 0; y < src.rows; ++y)
+        for (int x = 0; x < src.cols; ++x)
+            if (ref.ptr(y)[x]) queue.push_back({x, y});
+    for (size_t i = 0; i < queue.size(); ++i) {
+        auto p = queue[i];
+        for (int y = std::max(0, p.y - 1); y <= std::min(src.rows - 1, p.y + 1); ++y)
+            for (int x = std::max(0, p.x - 1); x <= std::min(src.cols - 1, p.x + 1); ++x)
+                if (candidates.ptr(y)[x] && !ref.ptr(y)[x]) {
+                    ref.ptr(y)[x] = 255;
+                    queue.push_back({x, y});
+                }
+    }
+    same(canny(src, low, high, l2), ref);
+    auto inplace = src.clone();
+    canny(inplace, inplace, high, low, l2);
+    same(inplace, ref);
+}
+
+static void testHysteresis() {
+    std::mt19937 rng(317);
+    for (int w : {1, 2, 3, 17, 18, 33, 67, 129})
+        for (int h : {1, 2, 9, 83}) {
+            auto src = Mat(h, w + 3, U8C1).colRange(1, w + 1);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    src.ptr(y)[x] = uint8_t(rng());
+            for (bool l2 : {false, true})
+                for (double high : {180.5, 480., 750., 3000.})
+                    checkHysteresis(src, 35.5, high, l2);
+        }
+
+    // 弱边跨越整幅图，唯一的强端在扫描末尾。另一条弱边与它隔开。
+    Mat strip(20000, 8, U8C1, 0);
+    for (int y = 0; y < strip.rows; ++y) {
+        strip.ptr(y)[0] = uint8_t(40 + std::max(0, y - (strip.rows - 100)));
+        strip.ptr(y)[7] = 40;
+    }
+    auto edges = canny(strip, 80, 300);
+    MYCV_ASSERT(edges.ptr(0)[0] == 255 && edges.ptr(0)[6] == 0);
+    checkHysteresis(strip, 80, 300, false);
+
+    auto left = strip.colRange(0, 7), right = strip.colRange(1, 8);
+    auto expected = canny(left, 80, 300);
+    canny(left, right, 80, 300);
+    MYCV_ASSERT(right.owner == strip.owner);
+    same(right, expected);
+}
+
 int main() {
+    testHysteresis();
     testMedian();
     testRowSchedule();
     std::mt19937 gen(42);

@@ -131,6 +131,23 @@ void backends(Size size) {
     measure("fused_gray_down", size, "mycv", fused);
 }
 
+void cannyCases() {
+    for (Size size : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}}) {
+        auto gray = cvtColor(makeRandomBGR(size.height, size.width, 317), COLOR_BGR2GRAY);
+        auto run = [&](const char *name, const Mat &src, int low, int high, bool l2 = false) {
+            auto ref = cvView(src);
+            compare(name, size, [&](Mat &d) { canny(src, d, low, high, l2); },
+                    [&](cv::Mat &d) { cv::Canny(ref, d, low, high, 3, l2); });
+        };
+        run("noise", gray, 50, 150);
+        run("mixed_l2", gray, 40, 400, true);
+        run("strong_only", gray, 50, 50);
+        run("smooth", gaussianBlur(gray, {5, 5}, 1.2), 50, 150);
+        gray.setTo(0);
+        run("blank", gray, 50, 150);
+    }
+}
+
 void medianCases() {
     for (Size size : {Size{1280, 720}, Size{7, 719}}) {
         int w = size.width;
@@ -295,6 +312,10 @@ int main(int argc, char **argv) try {
     std::puts("");
     if (argc > 1) {
         std::string mode = argv[1];
+        if (argc == 2 && mode == "--canny") {
+            cannyCases();
+            return 0;
+        }
         if (argc == 2 && mode == "--median") {
             medianCases();
             return 0;
@@ -312,7 +333,7 @@ int main(int argc, char **argv) try {
             return 0;
         }
         require(argc == 2 && (mode == "--fusion" || mode == "--backends"),
-                "expected --fusion, --backends, --median, --corners or --stabilizer");
+                "expected --fusion, --backends, --canny, --median, --corners or --stabilizer");
         for (Size s : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}})
             (mode == "--fusion" ? fusion : backends)(s);
         if (mode == "--backends") backends({1279, 719});

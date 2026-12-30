@@ -58,7 +58,7 @@ PY
 
 | 代码 | 算法与资料 | 本项目的取舍 |
 |---|---|---|
-| [edge](src/imgproc/edge.cpp) | Canny，[边缘检测](https://pubmed.ncbi.nlm.nih.gov/21869365/) | 3 行幅值、8 邻域滞后连接，平滑交给调用者 |
+| [edge](src/imgproc/edge.cpp) | Canny，[边缘检测](https://pubmed.ncbi.nlm.nih.gov/21869365/) | 3 行幅值，八邻域滞后连接采用独立实现的标记图回溯，平滑交给调用者 |
 | [corners](src/imgproc/corners.cpp) | [Shi–Tomasi 与 Harris 的关系](https://docs.opencv.org/4.10.0/d4/d8c/tutorial_py_shi_tomasi.html) | 共享梯度张量，按网格限制最小间距 |
 | [brief](src/features2d/brief.cpp)、[orb](src/features2d/orb.cpp) | Calonder 等，[BRIEF](https://infoscience.epfl.ch/entities/publication/6206c1ef-8c33-43ef-ab5a-3221892fd43f)。Rublee 等，[ORB](https://doi.org/10.1109/ICCV.2011.6126544) | 固定随机种子生成采样对，不保证与其他 ORB 描述子逐位兼容 |
 | [homography](src/imgproc/homography.cpp)、[similarity](src/imgproc/similarity.cpp)、[pose_ransac](src/calib3d/pose_ransac.cpp) | Fischler 与 Bolles，[RANSAC](https://dblp.org/rec/journals/cacm/FischlerB81.html)。Hartley 与 Zisserman，[多视图几何](https://www.robots.ox.ac.uk/~vgg/hzbook/hzbook1.html) | 归一化 DLT、相似变换和 PnP 分开拟合，按无放回抽样更新预算 |

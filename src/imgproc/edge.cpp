@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <cstdlib>
 #include <stdexcept>
 #include <vector>
@@ -16,9 +17,40 @@ namespace {
 // tan(22.5°) * 2^15，OpenCV canny.cpp 里的定点常数，用整数比较代替 atan2
 constexpr int TG22 = 13573;
 
-// Canny 内部的 Sobel 必须出 16 位：8 位会饱和
-// 后面 0..1020 的阈值就没意义。边界是 BORDER_REPLICATE，
-// 和 convolve2D 默认的 REFLECT_101 不一样
+// 标记图外围一圈固定为背景，内部按八邻域连通。
+constexpr uint8_t background = 0, weak = 1, edge = 2, parentBase = 3;
+
+// 每条待回溯的边只需要记住从父像素走来的方向。退出时恢复为确定的边。
+void linkEdges(uint8_t *map, std::ptrdiff_t stride, size_t total) {
+    const std::ptrdiff_t step[] = {
+        -stride - 1, -stride, -stride + 1, -1, 1, stride - 1, stride, stride + 1};
+    // 跳过首尾哨兵。扫描到行间的两列背景也安全，它们永远不会成为种子。
+    auto end = map + total - stride - 1;
+    for (auto seed = map + stride + 1; seed < end; ++seed) {
+        // 弱点和强边各占一位。上一个分量的回溯标记已全部清除。
+        uint8_t neighbors = 0;
+        for (auto offset : step)
+            neighbors |= seed[offset];
+        if (*seed != weak || !(neighbors & edge)) continue;
+
+        // 从紧邻强边的弱点出发，走遍整个弱连通分量。已标记的点不会再次进入。
+        *seed = edge;
+        auto p = seed;
+        for (;;) {
+            int dir = 0;
+            while (dir < 8 && p[step[dir]] != weak) ++dir;
+            if (dir < 8) {
+                p += step[dir];
+                *p = uint8_t(parentBase + dir);
+            } else {
+                if (p == seed) break;
+                dir = *p - parentBase;
+                *p = edge;
+                p -= step[dir];
+            }
+        }
+    }
+}
 } // namespace
 
 Mat canny(const Mat &src, double low, double high, bool L2gradient) {
@@ -28,7 +60,8 @@ Mat canny(const Mat &src, double low, double high, bool L2gradient) {
 }
 
 void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient) {
-    const Mat src = detail::readable(input, dst);
+    // 写 dst 前已读完所有输入，交叠视图也无需快照。
+    const Mat &src = input;
     MYCV_ASSERT(!src.empty());
     if (depthOf(src.type) != DEPTH_8U || channels(src.type) != 1)
         throw std::runtime_error("canny: 只支持 U8C1");
@@ -36,9 +69,12 @@ void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient)
     const int H = src.rows, W = src.cols;
     MYCV_ASSERT(std::isfinite(low) && std::isfinite(high));
     if (low > high) std::swap(low, high);
+    // 带一圈边界的整图偏移和相邻行间距必须能用 ptrdiff_t 表示。
+    const size_t maxOffset = std::numeric_limits<std::ptrdiff_t>::max();
+    MYCV_ASSERT(size_t(W) + 2 <= maxOffset / (size_t(H) + 2));
     std::vector<int16_t> gx(size_t(W) * 2), gy(size_t(W) * 2);
 
-    // （抄袭）OpenCV 先 cvFloor 成 int：L2 时阈值平方（上限 32767），L1 时直接用
+    // 沿用 OpenCV 阈值规则。L2 先将正阈值限制到 32767 再平方，最后向下取整。
     int lo = 0, hi = 0;
     if (L2gradient) {
         const double l = std::min(32767.0, low);
@@ -50,7 +86,7 @@ void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient)
         hi = saturate_cast<int>(std::floor(high));
     }
 
-    // 幅值和 map 都多留一圈边，外面填 0 / 1，所有邻域访问就不用判越界
+    // 幅值和标记图外围都补零，邻域访问无需逐点判断边界。
     const std::ptrdiff_t stride = std::ptrdiff_t(W) + 2;
     const std::size_t total = (size_t(H) + 2) * stride;
     // NMS 需要前、中、后三行幅值，只需保留当前和下一行的梯度。
@@ -75,21 +111,20 @@ void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient)
     };
     prepare(0);
 
-    // 0 = 弱候选（过了 NMS 没过 high），1 = 不是边，2 = 强边
-    std::vector<uint8_t> map(total, 1);
-    std::vector<std::ptrdiff_t> stack;
-    stack.reserve(1024);
+    std::vector<uint8_t> map(total, background);
+    uint8_t kinds = 0;
 
-    for (int y = 1; y <= H; ++y) {
+    for (int row = 0; row < H; ++row) {
+        const int y = row + 1;
         prepare(y);
-        const auto sx = gx.data() + size_t((y - 1) % 2) * W;
-        const auto sy = gy.data() + size_t((y - 1) % 2) * W;
+        const auto sx = gx.data() + size_t(row % 2) * W;
+        const auto sy = gy.data() + size_t(row % 2) * W;
         const auto ma = magnitude(y);
-        const auto mp = magnitude(y - 1);
+        const auto mp = magnitude(row);
         const auto mn = magnitude(size_t(y) + 1);
         uint8_t *pm = map.data() + static_cast<std::size_t>(y) * stride;
 
-        for (int x = 1; x <= W; ++x) {
+        for (std::ptrdiff_t x = 1; x <= W; ++x) {
             const int32_t m = ma[x];
             if (m <= lo) continue; // 严格大于，等于 low 的丢掉
 
@@ -101,7 +136,7 @@ void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient)
             bool keep = false;
             if (gya < tg22x) {
                 // 梯度偏水平，沿 x 找极大。左边 >、右边 >=：相等时留左边那个，
-                // OpenCV 的破平方式，写成两个 > 会多出一半的边
+                // 与 OpenCV 的平台峰处理一致。
                 keep = m > ma[x - 1] && m >= ma[x + 1];
             } else if (gya > tg22x + (gxa << 16)) {
                 keep = m > mp[x] && m >= mn[x];
@@ -112,36 +147,19 @@ void canny(const Mat &input, Mat &dst, double low, double high, bool L2gradient)
             }
             if (!keep) continue;
 
-            if (m > hi) {
-                pm[x] = 2;
-                stack.push_back(y * stride + x);
-            } else {
-                pm[x] = 0;
-            }
+            pm[x] = m > hi ? edge : weak;
+            kinds |= pm[x];
         }
     }
 
-    // 滞后阈值：从每个强边出发 8 邻域泛洪，把连着的弱候选升成边
-    while (!stack.empty()) {
-        const auto idx = stack.back();
-        stack.pop_back();
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const auto n = idx + dy * stride + dx;
-                if (map[static_cast<std::size_t>(n)] == 0) {
-                    map[static_cast<std::size_t>(n)] = 2;
-                    stack.push_back(n);
-                }
-            }
-        }
-    }
+    if (kinds == (weak | edge)) linkEdges(map.data(), stride, total);
 
     dst.create(H, W, U8C1);
     for (int y = 0; y < H; ++y) {
         const uint8_t *pm = map.data() + static_cast<std::size_t>(y + 1) * stride + 1;
         uint8_t *d = dst.ptr(y);
         for (int x = 0; x < W; ++x)
-            d[x] = pm[x] == 2 ? 255 : 0;
+            d[x] = pm[x] == edge ? 255 : 0;
     }
 }
 

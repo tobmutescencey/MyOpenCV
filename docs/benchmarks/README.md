@@ -8,7 +8,7 @@
 
 前两份 CSV 记录初始版本。后续各节按实验分组，同一节内比较相同负载。部分中间版本没有独立的 Git 标签，历史结果以随附 CSV 为准。复跑命令测量当前源码。
 
-- 图像算子可查阅[行流水线](#共用行调度的前后对照)、[标量与 SIMD](#标量与-simd-行内核)、[单方向 Sobel](#单方向-sobel)和[中值滤波](#中值滤波)。
+- 图像算子可查阅[行流水线](#共用行调度的前后对照)、[标量与 SIMD](#标量与-simd-行内核)、[单方向 Sobel](#单方向-sobel)、[Canny](#canny-八邻域连接)和[中值滤波](#中值滤波)。
 - 视频处理可查阅[金字塔复用](#防抖金字塔复用)、[逐帧内存](#防抖逐帧内存与三行选点)和[角点候选](#角点候选与间距网格)。
 
 ## 初始基线分析
@@ -406,4 +406,40 @@ for mode in default scalar; do
   taskset -c 0 "$d/tests/bench" --median > /dev/null
   taskset -c 0 "$d/tests/bench" --median > "$d/results.csv"
 done
+```
+
+## Canny 八邻域连接
+
+[实现](../../src/imgproc/edge.cpp)在标记图中临时记录回溯方向，省去强边栈。输入读完才写输出，原地及部分交叠无需快照。旧版为 `7619923`，两版使用相同的测试输入。下表为[内存基准](memory.md)的 above_start，单位字节。图像为固定种子 317 的随机 BGR 转灰度，输出预分配，阈值 50 和 150。
+
+| 尺寸 | [旧版](canny-before-memory.csv) | [新版](canny-after-memory.csv) | 峰值降幅 | 申请次数 |
+|---|---:|---:|---:|---:|
+| 640×480 | 1,895,132 | 322,268 | 83.0% | 12 → 4 |
+| 1280×720 | 7,242,684 | 951,228 | 86.9% | 14 → 4 |
+| 1920×1080 | 14,700,940 | 2,118,028 | 85.6% | 15 → 4 |
+
+宽 W、高 H 时，四个向量的元素共占 `(W+2)(H+2) + 8W + 12(W+2)` 字节，分别来自带边界的标记图、两个方向各两行的 16S 梯度和三行 32S 幅值。三种尺寸的随机图、L2 混合边缘、相等阈值、原地和空白图均符合该公式。720p 原地调用从 8,164,316 降至 951,228 字节。首次创建目标图还需计入输出存储。GNU size 报告 edge.cpp.o 的 text 从 10,318 降至 8,809 字节。
+
+**720p 单线程耗时，P50 / P95，单位 ms**。GCC 15.2 Release，启用 MYCV_MEMORY_STATS，固定 CPU 0，完整运行两遍，保留第二遍。每项预热 3 次、采样 21 次。计时程序与替换分配函数的内存程序独立运行。
+
+| 场景 | [旧版](canny-before.csv) | [新版](canny-after.csv) |
+|---|---:|---:|
+| 随机纹理，50 / 150 | 8.923 / 9.080 | 7.838 / 7.886 |
+| 随机纹理，L2，40 / 400 | 10.944 / 11.164 | 11.304 / 11.457 |
+| 随机纹理，50 / 50 | 8.875 / 8.910 | 7.575 / 7.686 |
+| 5×5 高斯平滑后，50 / 150 | 9.208 / 9.398 | 9.666 / 9.814 |
+| 空白，50 / 150 | 0.403 / 0.405 | 0.401 / 0.407 |
+
+同时出现弱候选和强边时，算法需要扫描标记图，回溯时还会重新检查邻域。L2 混合边缘和平滑图 P50 分别增加 3.3% 和 5.0%。相等阈值或没有候选时可跳过连接。三种分辨率共 15 组结果与 OpenCV 4.10 逐像素一致。[独立队列测试](../../tests/test_pipeline.cpp)使用相等阈值提取两个掩码，再通过广度优先搜索核对连通性。
+
+```bash
+d=build/canny
+cmake -S . -B "$d" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMYCV_BUILD_BENCH=ON -DMYCV_MEMORY_STATS=ON
+cmake --build "$d" --target bench bench_memory
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_DYNAMIC=FALSE
+taskset -c 0 "$d/tests/bench" --canny > /dev/null
+taskset -c 0 "$d/tests/bench" --canny > "$d/time.csv"
+"$d/tests/bench_memory" > "$d/memory.csv"
+awk -F, 'NR==1 || $1 ~ /^canny_/' "$d/memory.csv" > "$d/canny-memory.csv"
 ```
