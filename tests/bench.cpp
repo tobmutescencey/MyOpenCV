@@ -225,7 +225,14 @@ void tracking(Size size, bool measureReuse = false) {
     measure("lk_cached", size, "mycv", [&] {
         calcOpticalFlowPyrLK(left, right, points, tracked, status, error, work, cache);
     });
-    cache.release();
+    {
+        std::vector<uint8_t> pixels(cache.pixelBytes());
+        cache.release();
+        LKCache external(pixels.data(), pixels.size());
+        measure("lk_external", size, "mycv", [&] {
+            calcOpticalFlowPyrLK(left, right, points, tracked, status, error, work, external);
+        });
+    }
     work.release();
     auto motion = estimateGlobalMotion(left, right);
     require(!motion.empty() && std::abs(motion.at<double>(0, 2) + 3) < .25, "motion");

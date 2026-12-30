@@ -11,6 +11,8 @@ struct Mat {
     Mat() = default;
     Mat(int r, int c, int t) { create(r, c, t); }
     Mat(int r, int c, int t, Scalar value) : Mat(r, c, t) { setTo(value); }
+    // 借用可写像素，容量和步长按字节计。调用者负责所有浅拷贝及 ROI 的生命周期。
+    static Mat wrap(int rows, int cols, int type, void *buffer, size_t capacity, size_t step = 0);
     static Mat zeros(int r, int c, int t) { return Mat(r, c, t, Scalar()); }
     static Mat ones(int r, int c, int t) { return Mat(r, c, t, Scalar(1)); }
     static Mat eye(int r, int c, int t);

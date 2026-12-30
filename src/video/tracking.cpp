@@ -220,6 +220,11 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
                          window, maxLevel, maxIterations, epsilon, minEigenvalue);
 }
 
+LKCache::LKCache(void *buffer, std::size_t capacity)
+    : limit_(capacity), buffer_(static_cast<uint8_t *>(buffer)) {
+    MYCV_ASSERT(buffer || !capacity);
+}
+
 void LKCache::release() noexcept {
     detail::Pyramid().swap(a_);
     detail::Pyramid().swap(b_);
@@ -261,6 +266,15 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
         ++count;
     }
 
+    auto cursor = cache.buffer_;
+    if (cursor && count > 1) {
+        // 两帧的输入都要保留到跟踪结束。写入前排除与像素区相交的图像。
+        const auto end = cursor + (cache.limit_ - remaining);
+        const std::less_equal<const uint8_t *> before;
+        for (auto image : {&prev, &next})
+            MYCV_ASSERT(before(end, image->data) ||
+                        before(image->ptr(image->rows - 1) + image->cols, cursor));
+    }
     auto &a = cache.a_;
     auto &b = cache.b_;
     // 尺寸变化时先释放两侧旧像素，避免新旧分辨率短暂共存。
@@ -269,6 +283,16 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
             ((*levels)[1].cols != half(prev.cols) || (*levels)[1].rows != half(prev.rows)))
             levels->clear();
         levels->resize(count);
+        if (cursor) {
+            int cols = prev.cols, rows = prev.rows;
+            for (int i = 1; i < count; ++i) {
+                cols = half(cols);
+                rows = half(rows);
+                const size_t bytes = size_t(cols) * rows;
+                (*levels)[i] = Mat::wrap(rows, cols, U8C1, cursor, bytes);
+                cursor += bytes;
+            }
+        }
     }
     a[0] = prev;
     b[0] = next;

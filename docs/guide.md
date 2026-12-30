@@ -20,6 +20,23 @@ void preprocess(const mycv::Mat& frame, mycv::Mat& smooth,
 - 同一工作空间限同步串行调用，并发任务各用一个。复制得到空缓存。输出与临时区独立，release() 不影响已有结果。
 - 默认动态模式最多缓存四块内存，容量随输入增长。allocations() 统计自上次释放以来向底层申请的次数，reservedBytes() 返回当前缓存字节。切换到小尺寸后可手动 release()。这两项不包括 Mat 或未接入的向量。见[复测报告](benchmarks/README.md#c17-工作空间复测)。
 
+### 借用外部像素
+
+`Mat::wrap` 只构造矩阵头。下面将灰度滤波结果写进调用方提供的缓冲区。
+
+```cpp
+void smoothInto(const mycv::Mat& gray, uint8_t* buffer, size_t bytes,
+                size_t stride, mycv::Workspace& work) {
+    auto dst = mycv::Mat::wrap(gray.rows, gray.cols, mycv::U8C1, buffer, bytes, stride);
+    mycv::blur(gray, dst, {5, 5}, work);
+}
+```
+
+- 容量和步长均以字节计。行宽为 `cols * elemSize(type)`，步长省略或为 0 时取行宽。最小容量为 `(rows - 1) * step + 行宽`，最后一行无需填充。
+- 使用有效的可写像素存储。首地址和步长都须为单通道字节数的整数倍。空指针、尺寸或类型非法、对齐不符、步长过短或容量不足均抛出 `std::runtime_error`。
+- 视图的 `owner` 为空。浅拷贝和 ROI 都借用同一块存储，调用方须保证在所有使用结束前该地址持续有效。释放视图不会释放外部像素。如需独立保存，用 `clone()`。
+- `create()` 同形同类型时复用外部存储，尺寸或类型变化时转为新分配的自有矩阵。需要写回指定地址时，请事先匹配输出规格。输入输出交叠可能需要额外快照。
+
 ### 固定临时内存预算
 
 以下示例适用于 1280×720 的 U8C1 图像，5×5 方框滤波需要 40,960 字节临时空间。
@@ -572,6 +589,8 @@ mycv::calcOpticalFlowPyrLK(prev, next, points, tracked, status, error, work, cac
 - 有点待跟踪时先核对预算。超限抛出 `std::bad_alloc` 并保留已有缓存。零预算可用 `maxLevel = 0`。空点集会清空输出并保留缓存。
 - `pixelBytes()` 返回当前保留的像素字节数。`release()` 释放像素和层表并保留预算。切换尺寸后按新层级重新使用或分配存储。详见[计算方法和实测](benchmarks/memory.md#双帧金字塔缓存)。
 
+也可将上例的缓存改为 `mycv::LKCache cache(pixels, bytes);`，由调用者提供连续可写的灰度像素区，720p 默认配置需要 604,800 字节。两帧各层紧密排列，超限抛出 `std::bad_alloc`，不会为像素另行申请内存。缓冲区须在缓存使用期间保持有效且独占，与输入帧、输出向量和工作空间分开。输入地址跨度与所用像素区交叠时会拒绝调用。`release()` 清空层表并保留绑定。层表首次建立或增长仍可能分配，见[外部像素实测](benchmarks/memory.md#外部像素存储)。
+
 ## 视频防抖
 
 ```bash
@@ -749,7 +768,7 @@ struct Mat {
 - 浅拷贝，两个头共用一块 buffer；`clone()` 才复制像素
 - `roi(Rect)` 返回新头，共享 owner，**step 沿用原图**，所以非整宽 ROI 不连续
 - `at<T>(r, c)` 的 `c` 是元素序号不是列号：U8C3 上取第 c 列像素的 G 通道写 `at<uint8_t>(r, c*3+1)`
-- `makeBuffer` 按 64 字节对齐分配，`F32C1` 才能安全 `reinterpret_cast<float*>`
+- `makeBuffer` 按 64 字节对齐分配自有像素。外部视图见[借用外部像素](#借用外部像素)
 
 
 `test_mat.cpp` 覆盖移动语义、 create/step、ptr↔at 地址一致、clone 独立、ROI 共享、refcount（ROI 活过原图）、非法参数抛异常。

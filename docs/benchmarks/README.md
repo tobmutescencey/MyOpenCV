@@ -551,3 +551,17 @@ GCC 15.2 Release，开启 MYCV_MEMORY_STATS。设置 OMP_NUM_THREADS、OPENBLAS_
 | 复用动态 Workspace 和 LKCache | 6.530 | 6.362 | 6.446 | 6.446 |
 
 中位数差异小于轮间波动，未观察到稳定的耗时改善。缓存适用于能保留两座金字塔且需要减少逐帧申请的场景。
+
+## 外部像素存储
+
+[原始计时](external-time.csv) · [像素与层表的分配开销](memory.md#外部像素存储)
+
+沿用独立光流测试的 Release 单线程条件，交替运行 d846a71 与当前版本的 `taskset -c 0 build/ext-after/tests/bench --stabilizer`（基线目录为 `build/ext-before`）。720p、180 个点，每轮预热 3 次、采样 21 次，下表为三轮 p50 的中位数。两种缓存都复用动态 Workspace。
+
+| LK 接口 | 修改前 ms | 修改后 ms |
+|---|---:|---:|
+| 默认 | 6.2424 | 6.2422 |
+| 自有像素缓存 | 6.2535 | 6.2449 |
+| 外部像素缓存 | — | 6.2446 |
+
+各路径耗时接近，未观察到明显退化。

@@ -6,6 +6,7 @@
 
 #include <mycv/core/mat.hpp>
 #include <mycv/core/types.hpp>
+#include <mycv/imgproc/contours.hpp>
 
 // ---- types.hpp 的编译期验收 ----
 static_assert(mycv::U8C1 == 0, "U8C1 应是深度 8U + 单通道");
@@ -234,7 +235,57 @@ static void test_move() {
     CHECK(image.step == 5 && image.at<uint8_t>(1, 1) == 42);
 }
 
+static void testExternal() {
+    using namespace mycv;
+    uint8_t bytes[14] = {};
+    Mat view = Mat::wrap(3, 4, U8C1, bytes, sizeof bytes, 5);
+    CHECK(!view.owner && !view.isContinuous() && view.step == 5);
+    view.setTo(7);
+    CHECK(bytes[4] == 0 && bytes[9] == 0 && bytes[13] == 7);
+    auto roi = view.roi({1, 1, 3, 2});
+    auto copy = roi.clone();
+    view.create(3, 4, U8C1);
+    CHECK(view.data == bytes);
+    view.create(2, 2, U8C1);
+    CHECK(view.owner && view.data != bytes);
+    roi.setTo(9);
+    CHECK(bytes[13] == 9 && copy.ptr(1)[2] == 7);
+    roi.release();
+    CHECK(bytes[13] == 9);
+
+    float data[6] = {};
+    auto floats = Mat::wrap(2, 3, F32C1, data, sizeof data);
+    floats.at<float>(1, 2) = 3.5f;
+    CHECK(data[5] == 3.5f && floats.isContinuous());
+    CHECK_THROWS(Mat::wrap(2, 1, F32C1, data, sizeof data, 5));
+    CHECK_THROWS(Mat::wrap(1, 1, F32C1, reinterpret_cast<uint8_t *>(data) + 1, 4));
+    CHECK_THROWS(Mat::wrap(3, 4, U8C1, bytes, 13, 5));
+    CHECK_THROWS(Mat::wrap(3, 4, U8C1, bytes, 14, 3));
+    CHECK_THROWS(Mat::wrap(3, 4, U8C1, bytes, 14, SIZE_MAX));
+    CHECK_THROWS(Mat::wrap(1, 1, U8C1, nullptr, 1));
+    CHECK_THROWS(Mat::wrap(0, 1, U8C1, bytes, 1));
+    CHECK_THROWS(Mat::wrap(1, 1, 7, bytes, 1));
+
+    // 单行图像没有下一行，轮廓标记区也不应按行距分配。
+    uint8_t mask[] = {1, 0, 1};
+    CHECK(findContours(Mat::wrap(1, 3, U8C1, mask, 3, SIZE_MAX)).size() == 2);
+    auto borrowed = Mat::wrap(3, 4, U8C1, bytes, sizeof bytes, 5);
+    auto shifted = Mat::wrap(2, 4, U8C1, bytes + 5, 9, 5);
+    borrowed.row(0).setTo(1);
+    borrowed.row(1).setTo(2);
+    borrowed.rowRange(0, 2).copyTo(shifted);
+    CHECK(bytes[5] == 1 && bytes[10] == 2);
+
+    // 外部视图与有所有权的 Mat 交叠，逐行复制前必须保存源像素。
+    Mat parent = makeTestMat(4, 5);
+    auto expected = parent.clone();
+    Mat dst = Mat::wrap(3, 5, U8C1, parent.ptr(1), 15);
+    parent.rowRange(0, 3).copyTo(dst);
+    for (int i = 0; i < 15; ++i) CHECK(dst.data[i] == expected.data[i]);
+}
+
 int main() {
+    testExternal();
     test_move();
     test_create();
     test_create_reuse();

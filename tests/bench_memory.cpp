@@ -162,6 +162,21 @@ void fixedBuffers(int w, int h) {
     check("fused_fixed", {w / 2, h / 2}, U8C1, 21 * w, [&] { pyrDownGray(src, dst, fixed); });
 }
 
+void externalImage(int w, int h) {
+    auto src = cvtColor(makeRandomBGR(h, w, 317), COLOR_BGR2GRAY);
+    std::vector<uint8_t> pixels(size_t(w + 7) * h, 42);
+    std::vector<std::byte> scratch(32 * w);
+    Workspace work(scratch.data(), scratch.size());
+    Mat dst;
+    measure("blur5_external", src, [&] {
+        dst = Mat::wrap(h, w, U8C1, pixels.data(), pixels.size(), w + 7);
+        blur(src, dst, {5, 5}, work);
+    });
+    CHECK(calls == 0 && dst.data == pixels.data());
+    CHECK(norm(dst, blur(src, {5, 5}), NORM_INF) == 0);
+    for (int y = 0; y < h; ++y) CHECK(dst.ptr(y)[w] == 42);
+}
+
 void flow(int w, int h) {
     auto gray = cvtColor(makeRandomBGR(h, w + 3, 317), COLOR_BGR2GRAY);
     auto src = gaussianBlur(gray, {5, 5}, 1.2);
@@ -188,6 +203,14 @@ void flow(int w, int h) {
     measure("lk_cache_init", a, cached);
     CHECK(cache.pixelBytes() == pixels);
     measure("lk_cache_warm", a, cached);
+    CHECK(calls == 0 && requested == 0);
+    cache.release();
+    std::vector<uint8_t> buffer(pixels);
+    LKCache external(buffer.data(), buffer.size());
+    auto borrowed = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fixed, external); };
+    measure("lk_external_init", a, borrowed);
+    CHECK(calls == 2 && external.pixelBytes() == pixels);
+    measure("lk_external_warm", a, borrowed);
     CHECK(calls == 0 && requested == 0);
     CHECK(std::count(status.begin(), status.end(), 1) > 90);
 }
@@ -240,6 +263,8 @@ int main() {
         reduction(s.width, s.height);
         CHECK(live == baseline);
         fixedBuffers(s.width, s.height);
+        CHECK(live == baseline);
+        externalImage(s.width, s.height);
         CHECK(live == baseline);
         flow(s.width, s.height);
         CHECK(live == baseline);

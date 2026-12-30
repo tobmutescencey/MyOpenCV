@@ -32,20 +32,20 @@ std::vector<Point> traceOne(const Mat &bin, Point start, std::vector<uint8_t> &v
     }
     if (firstDir < 0) { // 孤立单点
         contour.push_back(start);
-        visited[static_cast<std::size_t>(start.y) * bin.step + start.x] = 1;
+        visited[static_cast<std::size_t>(start.y) * bin.cols + start.x] = 1;
         return contour;
     }
 
     // 起点自己也是轮廓的一部分，漏了它圆的顶点就会少一行
     contour.push_back(start);
-    visited[static_cast<std::size_t>(start.y) * bin.step + start.x] = 1;
+    visited[static_cast<std::size_t>(start.y) * bin.cols + start.x] = 1;
 
     Point p = {start.x + DX[firstDir], start.y + DY[firstDir]};
     int fromDir = firstDir; // p 是从上一步的哪个方向走过来的
 
     for (;;) {
         contour.push_back(p);
-        visited[static_cast<std::size_t>(p.y) * bin.step + p.x] = 1;
+        visited[static_cast<std::size_t>(p.y) * bin.cols + p.x] = 1;
 
         // 从"来路"的顺时针下一个方向开始扫，绕一圈找下一个白点。
         // 不能从来路本身开始，否则会立刻找到上一步的点，原地打转
@@ -76,7 +76,7 @@ std::vector<Point> traceOne(const Mat &bin, Point start, std::vector<uint8_t> &v
 void floodMark(const Mat &bin, Point seed, std::vector<uint8_t> &visited) {
     const int W = bin.cols, H = bin.rows;
     std::vector<Point> stack{seed};
-    visited[static_cast<std::size_t>(seed.y) * bin.step + seed.x] = 1;
+    visited[static_cast<std::size_t>(seed.y) * bin.cols + seed.x] = 1;
 
     while (!stack.empty()) {
         const Point p = stack.back();
@@ -84,7 +84,7 @@ void floodMark(const Mat &bin, Point seed, std::vector<uint8_t> &visited) {
         for (int k = 0; k < 8; ++k) {
             const int nx = p.x + DX[k], ny = p.y + DY[k];
             if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-            const std::size_t idx = static_cast<std::size_t>(ny) * bin.step + nx;
+            const std::size_t idx = static_cast<std::size_t>(ny) * bin.cols + nx;
             if (!bin.ptr(ny)[nx] || visited[idx]) continue;
             visited[idx] = 1;
             stack.push_back({nx, ny});
@@ -99,13 +99,13 @@ std::vector<std::vector<Point>> findContours(const Mat &binary) {
     MYCV_ASSERT(binary.type == U8C1);
 
     const int W = binary.cols, H = binary.rows;
-    std::vector<uint8_t> visited(static_cast<std::size_t>(H) * binary.step, 0);
+    std::vector<uint8_t> visited(static_cast<std::size_t>(H) * binary.cols, 0);
     std::vector<std::vector<Point>> out;
 
     for (int y = 0; y < H; ++y) {
         const uint8_t *row = binary.ptr(y);
         for (int x = 0; x < W; ++x) {
-            const std::size_t idx = static_cast<std::size_t>(y) * binary.step + x;
+            const std::size_t idx = static_cast<std::size_t>(y) * binary.cols + x;
             if (!row[x] || visited[idx]) continue;
             if (x > 0 && row[x - 1]) continue; // 只从左边界起步
 

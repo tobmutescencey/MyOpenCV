@@ -103,13 +103,28 @@ int main() {
     CHECK(cache.pixelBytes() == 0);
     run(cache, work);
 
+    std::vector<uint8_t> pixels(bytes + 2, 77);
+    LKCache external(pixels.data() + 1, bytes), shortBuffer(pixels.data() + 1, bytes - 1);
+    CHECK_THROWS(LKCache(nullptr, 1));
+    CHECK(throwsAs<std::bad_alloc>([&] { run(shortBuffer, work); }));
+    CHECK(throwsAs<std::bad_alloc>([&] { run(external, empty); }));
+    run(external, work);
+    CHECK(external.pixelBytes() == bytes && pixels.front() == 77 && pixels.back() == 77);
+    external.release();
+    CHECK(external.pixelBytes() == 0);
+    run(external, work, 1);
+    run(external, work);
+    LKCache alias(moved.data, bytes);
+    CHECK_THROWS(run(alias, work));
+
     // 连续裁剪同一张图形成 12 步运动，逐帧传递结果，再反向追踪回初始帧。
     auto sequence = [&](int frame) { return src.roi({40 - 2 * frame, 10 + frame, 360, 280}); };
     tracked = initial;
     int last = 0;
     for (int step = 1; step <= 24; ++step) {
         int frame = step <= 12 ? step : 24 - step;
-        calcOpticalFlowPyrLK(sequence(last), sequence(frame), tracked, tracked, status, errors, work, cache);
+        calcOpticalFlowPyrLK(sequence(last), sequence(frame), tracked, tracked, status, errors,
+                             work, external);
         for (size_t i = 0; i < tracked.size(); ++i) {
             CHECK(status[i]);
             CHECK(std::hypot(tracked[i].x - initial[i].x - 2 * frame,
