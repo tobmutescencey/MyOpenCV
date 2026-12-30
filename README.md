@@ -2,7 +2,7 @@
 
 MyOpenCV 是一个用 C++17 实现的轻量级计算机视觉库，面向希望从数学公式读到可运行代码的开发者。它提供矩阵运算、图像处理、特征匹配、相机标定和视频防抖。核心库独立构建，OpenCV 仅用于可选的结果对照和性能测试。
 
-[接口与算法指南](docs/guide.md) · [示例程序](samples/) · [性能与内存报告](docs/benchmarks/README.md) · [技术路线](docs/roadmap.md) · [代码审计](docs/audit.md)
+[设计理念与架构实践](docs/architecture.md) · [接口与算法指南](docs/guide.md) · [示例程序](samples/) · [性能与内存报告](docs/benchmarks/README.md) · [技术路线](docs/roadmap.md)
 
 ## 快速开始
 
@@ -72,6 +72,8 @@ cmake --build build/release --target sample_video
 ```
 
 ## 内存与计算后端
+
+MyOpenCV 按数据的使用时间分开管理图像、算子临时区和跨帧缓存。算子共享行调度，各自保留边界处理和舍入规则。[与传统实现的对比](docs/architecture.md#与传统实现的对比)列出了各方案的适用条件。[720p 处理示例](docs/architecture.md#一段可运行的预算验证)展示了融合降采样和方框滤波如何共用 26,880 字节临时区。
 
 - [Mat::wrap](docs/guide.md#借用外部像素) 可直接读写外部图像缓冲区，支持行填充。独立光流的 [LKCache](docs/guide.md#复用光流金字塔) 也可使用外部像素区。
 - [工作空间](docs/guide.md#复用临时缓冲区)支持动态缓存和外部固定缓冲，可限制方框滤波、缩放、融合降采样及稀疏光流的临时向量用量。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。合成序列的逐帧开销见[防抖分配分析](docs/benchmarks/README.md#防抖分配次数)。
