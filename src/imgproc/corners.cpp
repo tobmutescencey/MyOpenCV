@@ -213,26 +213,37 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     }
 #ifdef MYCV_MEMORY_STATS
     lastCorners.gridBytes = grid.capacity() * sizeof(grid[0]);
-    for (const auto &bucket : grid) lastCorners.gridBytes += bucket.capacity() * sizeof(Point);
+    for (const auto &bucket : grid)
+        lastCorners.gridBytes += bucket.capacity() * sizeof(Point);
 #endif
     return result;
 }
 
-std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
+void detail::visitFast(const Mat &src, int threshold, bool suppress,
+                       const std::function<void(int, int)> &visit) {
     MYCV_ASSERT(!src.empty() && src.type == U8C1 && threshold >= 0 && threshold <= 255);
     constexpr Point ring[] = {{0, 3},  {1, 3},  {2, 2},  {3, 1},   {3, 0},   {3, -1},
                               {2, -2}, {1, -3}, {0, -3}, {-1, -3}, {-2, -2}, {-3, -1},
                               {-3, 0}, {-3, 1}, {-2, 2}, {-1, 3}};
-    std::vector<Point2f> result;
-    if (src.rows < 7 || src.cols < 7) return result;
-    Mat scores = Mat::zeros(src.rows, src.cols, U8C1);
+    if (src.rows < 7 || src.cols < 7) return;
+    // 第 y 行算完后，三个分数行足以判断第 y-1 行的严格极大值。
+    Mat scores;
+    if (suppress) scores = Mat::zeros(3, src.cols, U8C1);
+    auto emit = [&](int y) {
+        const uint8_t *rows[] = {scores.ptr((y - 1) % 3), scores.ptr(y % 3),
+                                 scores.ptr((y + 1) % 3)};
+        for (int x = 3; x < src.cols - 3; ++x)
+            if (rows[1][x] && peak(rows, x, true)) visit(x, y);
+    };
     for (int y = 3; y < src.rows - 3; ++y) {
         const uint8_t *samples[16];
         for (int i = 0; i < 16; ++i)
             samples[i] = src.ptr(y + ring[i].y) + 3 + ring[i].x;
-        auto out = scores.ptr(y);
+        auto out = suppress ? scores.ptr(y % 3) : nullptr;
+        if (out) std::fill_n(out, src.cols, 0);
+        auto centers = src.ptr(y);
         for (int x = 3; x < src.cols - 3; ++x) {
-            int center = src.ptr(y)[x];
+            int center = centers[x];
             // 连续九点必覆盖每对对径点中的至少一个。
             int possible = 3, diff[16];
             for (int i = 0; i < 8 && possible; ++i) {
@@ -254,16 +265,21 @@ std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
             if (suppress)
                 out[x] = best - 1;
             else
-                result.push_back({float(x), float(y)});
+                visit(x, y);
         }
+        if (suppress && y > 3) emit(y - 1);
     }
-    if (suppress)
-        for (int y = 3; y < src.rows - 3; ++y) {
-            const uint8_t *rows[] = {scores.ptr(y - 1), scores.ptr(y), scores.ptr(y + 1)};
-            for (int x = 3; x < src.cols - 3; ++x)
-                if (rows[1][x] && peak(rows, x, true))
-                    result.push_back({float(x), float(y)});
-        }
+    if (suppress) {
+        // 最后一个有效中心的下一行位于半径 3 的边界带，分数为零。
+        std::fill_n(scores.ptr((src.rows - 3) % 3), src.cols, 0);
+        emit(src.rows - 4);
+    }
+}
+
+std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
+    std::vector<Point2f> result;
+    detail::visitFast(src, threshold, suppress,
+                      [&](int x, int y) { result.push_back({float(x), float(y)}); });
     return result;
 }
 } // namespace mycv

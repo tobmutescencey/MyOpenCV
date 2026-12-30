@@ -1,12 +1,54 @@
 #include "test_utils.hpp"
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <mycv/mycv.hpp>
 
 using namespace mycv;
 
+// 用完整 Harris 图和全排序核对单层选点，覆盖跳行、堆替换和同分顺序。
+static void checkRanking(const Mat &src, int threshold) {
+    auto score = cornerHarris(src, 7, 3, .04);
+    std::vector<Point> ref;
+    for (auto p : fast(src, threshold)) {
+        int x = int(p.x), y = int(p.y);
+        if (x >= 20 && y >= 20 && x < src.cols - 20 && y < src.rows - 20)
+            ref.push_back({x, y});
+    }
+    std::sort(ref.begin(), ref.end(), [&](Point a, Point b) {
+        float sa = score.at<float>(a.y, a.x), sb = score.at<float>(b.y, b.x);
+        if (sa != sb) return sa > sb;
+        return a.y != b.y ? a.y < b.y : a.x < b.x;
+    });
+    for (int limit : {1, 7, 100, std::numeric_limits<int>::max()}) {
+        auto got = orb(src, limit, 1.2, 1, threshold);
+        CHECK(got.points.size() == std::min(ref.size(), size_t(limit)));
+        for (size_t i = 0; i < std::min(ref.size(), got.points.size()); ++i)
+            CHECK(got.points[i].x == ref[i].x && got.points[i].y == ref[i].y);
+    }
+}
+
 int main() {
+    auto dots = Mat::zeros(103, 123, U8C1);
+    for (int y : {19, 20, 47, 81, 82})
+        for (int x : {20, 42, 64, 86, 102, 103})
+            dots.ptr(y)[x] = 255;
+    checkRanking(dots, 20);
+    checkRanking(dots, 255);
+    auto tied = Mat::zeros(103, 123, U8C1);
+    for (int y : {20, 47, 82})
+        for (int x : {20, 42, 64, 86, 102})
+            tied.ptr(y)[x] = 255;
+    auto first = orb(tied, 7, 1.2, 1);
+    CHECK(first.points.size() == 7);
+    if (first.points.size() == 7) {
+        CHECK(first.points[0].x == 20 && first.points[0].y == 20);
+        CHECK(first.points[6].x == 42 && first.points[6].y == 47);
+    }
+    checkRanking(tied, 0);
     auto gray = cvtColor(makeRandomBGR(270, 280, 37), COLOR_BGR2GRAY);
     auto src = gray.roi({4, 6, 256, 256});
+    checkRanking(src, 12);
     auto a = orb(src, 400, 1.25, 4, 12);
     CHECK(!a.points.empty() && a.points.size() <= 400);
     CHECK(a.points.size() == a.angles.size() && a.points.size() == a.octaves.size());

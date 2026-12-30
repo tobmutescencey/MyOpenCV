@@ -455,8 +455,14 @@ auto matches = matcher.match(a.descriptors, b.descriptors);
 
 `orb(gray, maxFeatures = 500, scaleFactor = 1.2, levels = 8, fastThreshold = 20)`
 接受 U8C1 灰度图。特征上限为 0 时返回空结果，缩放因子须大于 1，层数范围为 1–64，
-FAST 阈值范围为 0–255。各层用 FAST-9 检测、Harris 排序，跳过距边缘不足 20 像素的点。
-在半径 15 的圆内计算灰度质心方向，再旋转本项目的 BRIEF 采样点对。
+FAST 阈值范围为 0–255。各层根据实际缩放比例分配点数，跳过距边缘不足 20 像素的点。
+
+1. [FAST-9](../src/imgproc/corners.cpp) 只保留三行分数。第 y 行完成后，用相邻三行判断第 y−1 行的严格局部极大值。单独调用 `fast` 会收集所有通过的点。ORB 在扫描时直接接收每个点。
+2. [Harris 排序](../src/features2d/orb.cpp)只在这些点上计算 7×7 窗口。两个梯度分量各保留七行，窗口向下移动时只补齐缺行。水平与垂直梯度的平方和及乘积和用整数累加，因此循环缓存内的物理行顺序不影响分数。
+3. 每层用堆保存不超过该层配额的候选。堆顶是其中最弱的点，配额用完后只接受比堆顶更强的点。输出按分数降序，同分按行、列升序。
+4. 在半径 15 的圆内计算灰度质心方向，再旋转本项目的 BRIEF 采样点对。描述阶段仍使用当前层的 5×5 均值滤波图。见[峰值与耗时](benchmarks/README.md#orb-逐行选点)。
+
+
 与 OpenCV 的 ORB 采样模式不同，匹配两侧都应使用本项目的 `orb`。
 
 返回的 `OrbFeatures` 中，`points` 为原图坐标，`angles` 为从向右方向顺时针计量的角度（度），
@@ -687,7 +693,7 @@ cmake --build build --target bench
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 ./build/tests/bench > build/bench.csv
 ```
 
-可在输出重定向前追加 `--backends`、`--canny`、`--median`、`--fusion`、`--corners` 或 `--stabilizer` 选择专项测试。基准要求显式设置 `OMP_NUM_THREADS=1` 或 `4`。比较不同版本时固定 CPU 亲和性、编译选项和依赖。下文各算子的历史耗时来自早期实验，当前数据以[统一基准报告](benchmarks/README.md)为准。
+可在输出重定向前追加 `--backends`、`--orb`、`--canny`、`--median`、`--fusion`、`--corners` 或 `--stabilizer` 选择专项测试。基准要求显式设置 `OMP_NUM_THREADS=1` 或 `4`。比较不同版本时固定 CPU 亲和性、编译选项和依赖。下文各算子的历史耗时来自早期实验，当前数据以[统一基准报告](benchmarks/README.md)为准。
 
 ## core — Mat
 

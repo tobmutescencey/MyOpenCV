@@ -8,7 +8,7 @@
 
 前两份 CSV 记录初始版本。后续各节按实验分组，同一节内比较相同负载。部分中间版本没有独立的 Git 标签，历史结果以随附 CSV 为准。复跑命令测量当前源码。
 
-- 图像算子可查阅[行流水线](#共用行调度的前后对照)、[标量与 SIMD](#标量与-simd-行内核)、[单方向 Sobel](#单方向-sobel)、[Canny](#canny-八邻域连接)和[中值滤波](#中值滤波)。
+- 图像算子可查阅[行流水线](#共用行调度的前后对照)、[标量与 SIMD](#标量与-simd-行内核)、[单方向 Sobel](#单方向-sobel)、[Canny](#canny-八邻域连接)、[ORB](#orb-逐行选点)和[中值滤波](#中值滤波)。
 - 视频处理可查阅[金字塔复用](#防抖金字塔复用)、[逐帧内存](#防抖逐帧内存与三行选点)和[角点候选](#角点候选与间距网格)。
 
 ## 初始基线分析
@@ -442,4 +442,43 @@ taskset -c 0 "$d/tests/bench" --canny > /dev/null
 taskset -c 0 "$d/tests/bench" --canny > "$d/time.csv"
 "$d/tests/bench_memory" > "$d/memory.csv"
 awk -F, 'NR==1 || $1 ~ /^canny_/' "$d/memory.csv" > "$d/canny-memory.csv"
+```
+
+## ORB 逐行选点
+
+旧版 `f730209` 会存下当前层的全部 FAST 点和完整的 32F Harris 响应图，收集候选后再截到配额。[新版](../../src/features2d/orb.cpp)接收逐行送出的点，仅在有效中心计算 7×7 Harris 分数。宽 W 的图层需要 3W 字节 FAST 分数和 28W 字节梯度。没有有效候选时不申请梯度行。候选堆的元素数不超过该层配额，向量实际容量由标准库决定。缩放、平滑和最终输出仍需单独存储。
+
+**默认 ORB 的额外峰值**。随机输入，最多 500 点，缩放因子 1.2，最多 8 层，FAST 阈值 20。取[专项内存基准](memory.md)的 above_start，单位字节，包含调用产生的特征和描述子。每次调用结束时销毁返回值。
+
+| 尺寸 | [旧版](orb-before-memory.csv) | [新版](orb-after-memory.csv) | 降幅 | 申请次数 |
+|---|---:|---:|---:|---:|
+| 640×480 | 2,080,864 | 450,736 | 78.3% | 395 → 237 |
+| 1280×720 | 7,094,368 | 1,321,824 | 81.4% | 421 → 237 |
+| 1920×1080 | 15,110,240 | 2,938,480 | 80.6% | 439 → 237 |
+
+720p 单层取 100 点时，峰值增量从 7,094,312 降至 964,136 字节。其中用于旋转 BRIEF 的 5×5 平滑图就需要 921,600 字节。多层时缩放后的图像和该层平滑图会同时存活。独立 FAST 接口仍返回全部点，720p 随机图增量从 2,494,496 降至 1,576,736 字节。GNU size 的 orb.cpp.o 与 corners.cpp.o 两个 text 列合计从 39,119 增至 43,952 字节。
+
+**720p 单线程耗时，P50 / P95，单位 ms**。GCC 15.2 Release，开启 MYCV_MEMORY_STATS，固定 CPU 0。输入为种子 317 的随机 BGR 转灰度。平滑场景预先使用 5×5 高斯核，σ = 1.2。每项预热 3 次、采样 21 次。计时包括返回值的构造与销毁。
+
+| 场景 | [旧版](orb-before.csv) | [新版](orb-after.csv) |
+|---|---:|---:|
+| 独立 FAST，阈值 20 | 58.744 / 58.866 | 56.122 / 62.816 |
+| 单层 ORB，100 点 | 67.529 / 67.933 | 60.402 / 60.848 |
+| 默认 ORB | 156.587 / 158.380 | 136.360 / 136.879 |
+| 平滑图默认 ORB | 63.798 / 63.949 | 45.492 / 45.699 |
+| 空白图默认 ORB | 10.378 / 10.455 | 7.531 / 7.599 |
+
+独立 FAST 的 P50 降低，P95 升高。未锁频，单组采样不足以判断尾部延迟趋势。ORB 各场景两个分位数均降低。
+
+[回归测试](../../tests/test_orb.cpp)以完整 Harris 图和全排序核对单层点序，覆盖错位 ROI、同分、跳行、空结果和超大配额。另用 500 组固定种子生成的纹理和不同配额，对比两版 FAST 的两种抑制设置以及 ORB 的点序、角度、层级与描述子，结果逐字节一致。与 OpenCV 的对照限于 FAST，ORB 采样点对由本项目生成。
+
+```bash
+d=build/orb
+cmake -S . -B "$d" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DMYCV_BUILD_BENCH=ON -DMYCV_MEMORY_STATS=ON
+cmake --build "$d" --target bench bench_memory
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_DYNAMIC=FALSE
+taskset -c 0 "$d/tests/bench" --orb > "$d/orb.csv"
+"$d/tests/bench_memory" > "$d/memory.csv"
+awk -F, 'NR==1 || $1=="fast" || $1 ~ /^orb/' "$d/memory.csv" > "$d/orb-memory.csv"
 ```

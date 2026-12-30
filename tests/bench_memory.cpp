@@ -106,7 +106,16 @@ void images(int w, int h) {
         CHECK(requested <= cannyBytes);
     }
     measure("fast", gray, [&] { CHECK(!fast(gray, 20).empty()); });
+    // 三种基准尺寸下，选点、缩放与描述的额外峰值应低于两张 8U 图。
+    const size_t start = live.load(), budget = 2 * size_t(w) * h;
+    measure("orb_single", gray, [&] { CHECK(orb(gray, 100, 1.2, 1).points.size() == 100); });
+    CHECK(peak - start < budget);
     measure("orb", gray, [&] { CHECK(!orb(gray).points.empty()); });
+    CHECK(peak - start < budget);
+    {
+        auto smooth = gaussianBlur(gray, {5, 5}, 1.2);
+        measure("orb_smooth", smooth, [&] { CHECK(!orb(smooth).points.empty()); });
+    }
     measure("corners180", gray,
             [&] { CHECK(goodFeaturesToTrack(gray, 180, .01, 10).size() == 180); });
     for (int y = 0; y < h; ++y)
@@ -115,6 +124,7 @@ void images(int w, int h) {
     measure("dense180", gray,
             [&] { CHECK(goodFeaturesToTrack(gray, 180, .01, 10).size() == 180); });
     gray.setTo(0);
+    measure("orb_blank", gray, [&] { CHECK(orb(gray).points.empty()); });
     Mat dst(h, w, U8C1);
     measure("canny_blank", gray, [&] { canny(gray, dst, 50, 150); });
     CHECK(requested <= cannyBytes);

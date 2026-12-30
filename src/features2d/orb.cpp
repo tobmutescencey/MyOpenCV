@@ -1,10 +1,11 @@
+#include "../imgproc/detail.hpp"
 #include "brief.hpp"
 #include <algorithm>
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/core/matrix_ops.hpp>
 #include <mycv/features2d/features2d.hpp>
-#include <mycv/imgproc/corners.hpp>
+#include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
 
 namespace mycv {
@@ -31,25 +32,69 @@ struct Candidate {
     float score;
 };
 
+// FAST 按行送点。相邻 7×7 窗口共用梯度，只补齐缺少的行。
+struct Harris7 {
+    std::vector<int16_t> dx, dy;
+    int next = 0;
+
+    float score(const Mat &image, int x, int y) {
+        const size_t width = image.cols;
+        if (dx.empty()) {
+            dx.resize(7 * width);
+            dy.resize(7 * width);
+        }
+        next = std::max(next, y - 3);
+        for (; next <= y + 3; ++next) {
+            size_t offset = (next % 7) * width;
+            detail::gradientRow(image, next, dx.data() + offset, dy.data() + offset,
+                                BORDER_REFLECT_101);
+        }
+
+        // 每项绝对值不超过 49 × 1020²。保持 cornerHarris 的归一化和 float 舍入。
+        int xx = 0, xy = 0, yy = 0;
+        for (int row = 0; row < 7; ++row) {
+            // 整数求和与行序无关，直接遍历七个物理槽。
+            size_t offset = row * width + x - 3;
+            auto a = dx.data() + offset;
+            auto b = dy.data() + offset;
+            for (int i = 0; i < 7; ++i) {
+                xx += a[i] * a[i];
+                xy += a[i] * b[i];
+                yy += b[i] * b[i];
+            }
+        }
+        constexpr double scale = 1.0 / (4 * 255 * 7);
+        constexpr double norm = scale * scale;
+        double a = xx * norm, b = xy * norm, c = yy * norm;
+        double trace = a + c;
+        return float(a * c - b * b - 0.04 * trace * trace);
+    }
+};
+
 std::vector<Candidate> detect(const Mat &image, int limit, int threshold) {
     std::vector<Candidate> candidates;
-    auto points = fast(image, threshold);
-    if (points.empty()) return candidates;
-    auto response = cornerHarris(image, 7, 3, 0.04);
-    for (auto p : points) {
-        int x = int(p.x), y = int(p.y);
-        if (x < MARGIN || y < MARGIN || x >= image.cols - MARGIN || y >= image.rows - MARGIN)
-            continue;
-        candidates.push_back({x, y, response.ptr<float>(y)[x]});
-    }
     auto better = [](Candidate a, Candidate b) {
         if (a.score != b.score) return a.score > b.score;
         if (a.y != b.y) return a.y < b.y;
         return a.x < b.x;
     };
-    size_t count = std::min(candidates.size(), size_t(limit));
-    std::partial_sort(candidates.begin(), candidates.begin() + count, candidates.end(), better);
-    candidates.resize(count);
+    Harris7 harris;
+    auto select = [&](int x, int y) {
+        if (x < MARGIN || y < MARGIN || x >= image.cols - MARGIN || y >= image.rows - MARGIN)
+            return;
+        Candidate point{x, y, harris.score(image, x, y)};
+        // 堆顶是已保留点中最弱的。只在新点更强时替换它。
+        if (candidates.size() == size_t(limit)) {
+            if (!better(point, candidates.front())) return;
+            std::pop_heap(candidates.begin(), candidates.end(), better);
+            candidates.pop_back();
+        }
+        candidates.push_back(point);
+        std::push_heap(candidates.begin(), candidates.end(), better);
+    };
+    // 同步调用，只传回调引用，避免每层复制捕获对象时分配内存。
+    detail::visitFast(image, threshold, true, std::cref(select));
+    std::sort_heap(candidates.begin(), candidates.end(), better);
     return candidates;
 }
 } // namespace

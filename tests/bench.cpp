@@ -131,6 +131,23 @@ void backends(Size size) {
     measure("fused_gray_down", size, "mycv", fused);
 }
 
+void orbCases() {
+    Size size{1280, 720};
+    auto gray = cvtColor(makeRandomBGR(size.height, size.width, 317), COLOR_BGR2GRAY);
+    measure("fast", size, "mycv", [&] { fast(gray, 20); });
+    auto run = [&](const char *name, const Mat &src, int limit, int levels) {
+        auto features = orb(src, limit, 1.2, levels);
+        require(features.points.size() <= size_t(limit) &&
+                    features.descriptors.rows == int(features.points.size()), name);
+        measure(name, size, "mycv", [&] { orb(src, limit, 1.2, levels); });
+    };
+    run("orb_single", gray, 100, 1);
+    run("orb", gray, 500, 8);
+    run("orb_smooth", gaussianBlur(gray, {5, 5}, 1.2), 500, 8);
+    gray.setTo(0);
+    run("orb_blank", gray, 500, 8);
+}
+
 void cannyCases() {
     for (Size size : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}}) {
         auto gray = cvtColor(makeRandomBGR(size.height, size.width, 317), COLOR_BGR2GRAY);
@@ -312,6 +329,10 @@ int main(int argc, char **argv) try {
     std::puts("");
     if (argc > 1) {
         std::string mode = argv[1];
+        if (argc == 2 && mode == "--orb") {
+            orbCases();
+            return 0;
+        }
         if (argc == 2 && mode == "--canny") {
             cannyCases();
             return 0;
@@ -333,7 +354,7 @@ int main(int argc, char **argv) try {
             return 0;
         }
         require(argc == 2 && (mode == "--fusion" || mode == "--backends"),
-                "expected --fusion, --backends, --canny, --median, --corners or --stabilizer");
+                "expected --fusion, --backends, --orb, --canny, --median, --corners or --stabilizer");
         for (Size s : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}})
             (mode == "--fusion" ? fusion : backends)(s);
         if (mode == "--backends") backends({1279, 719});

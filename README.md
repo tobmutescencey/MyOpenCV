@@ -75,6 +75,7 @@ cmake --build build/release --target sample_video
 
 - [工作空间](docs/guide.md#复用临时缓冲区)复用方框滤波、缩放和稀疏光流的临时缓冲。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。
 - [行流水线](docs/guide.md#行流水线)用环形缓存保存滤波需要的行。`pyrDownGray` 融合灰度转换和降采样，省去整幅中间灰度图。
+- [ORB 逐行选点](docs/benchmarks/README.md#orb-逐行选点)只在 FAST 候选位置计算 Harris 分数，每层按配额保留最强点。
 - [Canny 边缘连接](docs/benchmarks/README.md#canny-八邻域连接)借用标记图记录搜索路径。720p 随机纹理的额外分配峰值从 6.91 MiB 降至 0.91 MiB。
 - [标量与 SIMD](docs/guide.md#标量与-simd-行内核)共用边界规则。x86-64 上的 GCC 和 Clang 构建可按 CPU 能力和行宽选择 AVX2 灰度、Sobel 和双向梯度内核。短行和尾部使用标量公式。
 
