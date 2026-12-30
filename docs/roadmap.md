@@ -19,7 +19,7 @@
 | 防抖外部存储 | 两帧灰度金字塔交替读写、按实际层数预留层表、逐次传入固定 Workspace | [逐帧开销](benchmarks/memory.md#防抖外部存储) |
 | 算子融合与行缓存 | 灰度降采样融合、方框和分离滤波共用行调度 | [融合](benchmarks/README.md#灰度与降采样融合)、[行调度](benchmarks/README.md#共用行调度的前后对照) |
 | 防抖 | 双向 LK 共享金字塔、跨帧复用、半分辨率选点及失败回退 | [选点与运动质量](benchmarks/README.md#复用金字塔第-1-层选点) |
-| 角点检测 | 三行响应缓存、安全数量上界、按空间分布提前筛选 | [数量上界](benchmarks/README.md#角点候选与间距网格)、[空间筛选](benchmarks/README.md#按空间分布提前筛选角点) |
+| 角点检测 | 三行响应缓存、安全数量上界、按空间分布提前筛选、同行同分峰合并 | [数量上界](benchmarks/README.md#角点候选与间距网格)、[空间筛选](benchmarks/README.md#按空间分布提前筛选角点)、[区间上界](benchmarks/README.md#同行同分峰的区间上界) |
 | 计算后端 | 标量、编译器向量化和运行时 AVX2 分派 | [行内核](benchmarks/README.md#标量与-simd-行内核)、[Sobel](benchmarks/README.md#单方向-sobel)、[中值滤波](benchmarks/README.md#中值滤波) |
 
 [专项内存审计](benchmarks/memory.md)已在桌面端测量 24 个场景和三种分辨率。[Canny](benchmarks/README.md#canny-八邻域连接) 已将回溯方向写入标记图，临时存储只随图像尺寸变化。[ORB](benchmarks/README.md#orb-逐行选点) 已改用三行 FAST 分数、七行双向梯度和按层限额的候选堆。[防抖分配分析](benchmarks/README.md#防抖分配次数)已定位选点和拟合中的小块申请。720p 合成平移序列的稳态申请从每帧 284 次降至 69 次。[空间筛选](benchmarks/memory.md#角点空间筛选)进一步降至 67 次，并降低了切镜回退的峰值。

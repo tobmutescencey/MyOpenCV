@@ -123,6 +123,15 @@ void images(int w, int h) {
             gray.ptr(y)[x] = ((x / 2 + y / 2) % 2) * 255;
     measure("dense180", gray,
             [&] { CHECK(goodFeaturesToTrack(gray, 180, .01, 10).size() == 180); });
+    {
+        // 隔列掩码使每段只含一个点，覆盖无法合并时的分批上界。
+        Mat mask(h, w, U8C1);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) mask.ptr(y)[x] = x % 2;
+        measure("dense_stripes", gray, [&] {
+            CHECK(goodFeaturesToTrack(gray, 180, .01, 10, mask).size() == 180);
+        });
+    }
     gray.setTo(0);
     measure("orb_blank", gray, [&] { CHECK(orb(gray).points.empty()); });
     Mat dst(h, w, U8C1);

@@ -36,22 +36,28 @@ template <class T> bool peak(const T *const rows[3], int x, bool strict) {
 }
 
 struct Candidate {
-    int x, y;
+    // 普通图像用高、低各 16 位保存右、左端点。超宽图只存一个完整列号。
+    uint32_t columns;
+    int y;
     float score;
+
+    int right(bool compact) const { return compact ? int(columns >> 16) : int(columns); }
+    int left(bool compact) const { return compact ? int(columns & 0xffff) : int(columns); }
 };
 
 bool stronger(Candidate a, Candidate b) {
     if (a.score != b.score) return a.score > b.score;
-    return a.y != b.y ? a.y > b.y : a.x > b.x;
+    // 同行各段没有交叠，按右端点降序即可。
+    return a.y != b.y ? a.y > b.y : a.columns > b.columns;
 }
 
-// 一个入选点连同被它排除的点，都在边长 2*cell-1 的整数方框内。
-// 若前 K 名只选了 limit-1 点，则 K ≤ (limit-1) * side²。多取一名就能保证够选。
-size_t candidateBound(int limit, int cell, size_t maximum) {
+// 同行相邻的两个非严格极大值必然同分，合并后不同段的右端点至少相隔两列。
+size_t candidateBound(int limit, int cell, bool compact, size_t maximum) {
     if (!limit) return maximum;
     const size_t side = 2 * size_t(cell) - 1;
-    if (size_t(limit - 1) > (maximum - 1) / side / side) return maximum;
-    return size_t(limit - 1) * side * side + 1;
+    const size_t perRow = compact ? size_t(cell) : side;
+    if (size_t(limit - 1) > (maximum - 1) / side / perRow) return maximum;
+    return size_t(limit - 1) * side * perRow + 1;
 }
 
 struct PeakCollector {
@@ -60,9 +66,11 @@ struct PeakCollector {
     std::vector<Candidate> &candidates;
     size_t keep;
     int limit, cell;
+    bool compact;
     float best = 0, minScore = 0;
     // 小配额且原上界较大时才试探，避免检查成本超过直接分批的代价。
-    size_t batch = limit > 0 && limit <= 256 && keep > 2048 ? 1024 : 2 * keep;
+    size_t maxBatch = keep + (keep + 1) / 2;
+    size_t batch = limit > 0 && limit <= 256 && keep > 2048 ? 1024 : maxBatch;
 
     // 在较强的一半中找 limit 个相距至少 2d 的点，原地放在该段开头。
     // 任一入选点至多覆盖其中一个，所以选满前不可能轮到较弱的一半。
@@ -77,7 +85,7 @@ struct PeakCollector {
             size_t j = 0;
             for (; j < found; ++j) {
                 auto q = candidates[first + j];
-                double dx = p.x - q.x, dy = p.y - q.y;
+                double dx = p.right(compact) - q.right(compact), dy = p.y - q.y;
                 if (dx * dx + dy * dy < span * span) break;
             }
             if (j < found) continue;
@@ -88,17 +96,18 @@ struct PeakCollector {
     }
 
     void trim() {
-        const size_t half = batch / 2;
+        const size_t retained = batch == maxBatch ? keep : batch / 2;
+        const size_t drop = batch - retained;
         auto first = candidates.rbegin();
-        auto middle = first + half; // 分区后指向被舍弃一半中的最强点
+        auto middle = first + retained; // 分区后指向待舍弃部分的最强点
         std::nth_element(first, middle, candidates.rend(), stronger);
         // 同分平台上分界值不再升高，扩大下一次试探的批量。
-        if (batch == 2 * keep || (middle->score > minScore && separated(half))) {
+        if (batch == maxBatch || (middle->score > minScore && separated(drop))) {
             // 同分的新点行列号更大，仍须参加排序。
             minScore = middle->score;
-            candidates.erase(candidates.begin(), candidates.begin() + half);
+            candidates.erase(candidates.begin(), candidates.begin() + drop);
         } else {
-            batch = std::min(2 * batch, 2 * keep);
+            batch = std::min(2 * batch, maxBatch);
         }
     }
 
@@ -113,12 +122,22 @@ struct PeakCollector {
                                bottom};
         auto allowed = mask.empty() ? nullptr : mask.ptr(y - 1);
         // 当前阈值只会升高。掩码限制候选中心，不屏蔽参与非极大值抑制的邻点。
-        const double threshold = quality * best;
+        // 分批下界允许同分。统一为严格大于，行内抬高的下界从下一行生效。
+        const double threshold = std::max(quality * best, std::nextafter(double(minScore), 0.));
         for (int x = 1; x < scores.cols - 1; ++x) {
-            if (!(rows[1][x] > threshold) || rows[1][x] < minScore || (allowed && !allowed[x]) ||
-                !peak(rows, x, false))
+            if (!(rows[1][x] > threshold) || (allowed && !allowed[x]) || !peak(rows, x, false))
                 continue;
-            candidates.push_back({x, y - 1, rows[1][x]});
+            const float score = rows[1][x];
+            uint32_t columns = x;
+            if (compact) {
+                // 相邻窗口有两列重叠，延长同分段时只需检查新进入的右列。
+                while (x + 2 < scores.cols && rows[1][x + 1] == score &&
+                       (!allowed || allowed[x + 1]) && rows[0][x + 2] <= score &&
+                       rows[1][x + 2] <= score && rows[2][x + 2] <= score)
+                    ++x;
+                columns |= uint32_t(x) << 16;
+            }
+            candidates.push_back({columns, y - 1, score});
             if (candidates.size() == batch) trim();
         }
     }
@@ -202,8 +221,9 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     const int extent = std::max({1, src.rows, src.cols});
     int cell = int(std::clamp(std::ceil(distance), 1.0, double(extent)));
     std::vector<Candidate> candidates;
-    const size_t keep = candidateBound(limit, cell, candidates.max_size());
-    PeakCollector peaks{mask, quality, candidates, keep, limit, cell};
+    const bool compact = src.cols <= 65535;
+    const size_t keep = candidateBound(limit, cell, compact, candidates.max_size());
+    PeakCollector peaks{mask, quality, candidates, keep, limit, cell, compact};
     Mat scores;
     response(src, scores, block, 3, BORDER_REFLECT_101, harris, k, &peaks);
     scores.release();
@@ -220,7 +240,13 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     auto weaker = [](Candidate a, Candidate b) { return stronger(b, a); };
     std::make_heap(candidates.begin(), candidates.end(), weaker);
     // 每轴至多 ceil(sqrt(输出数上限)) 格。放大格子后仍只需检查相邻九格。
-    size_t count = limit ? std::min(size_t(limit), candidates.size()) : candidates.size();
+    size_t count = limit;
+    if (!limit || candidates.size() < size_t(limit)) {
+        count = 0;
+        for (auto p : candidates)
+            count += p.right(compact) - p.left(compact) + 1;
+        if (limit) count = std::min(count, size_t(limit));
+    }
     int axis = int(std::ceil(std::sqrt(double(count))));
     cell = std::max(cell, 1 + (extent - 1) / axis);
     int cols = 1 + (src.cols - 1) / cell, rows = 1 + (src.rows - 1) / cell;
@@ -239,7 +265,7 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
         heads.resize(size_t(rows) * cols);
         entries.reserve(initial);
     }
-    auto accept = [&](Candidate p) {
+    auto accept = [&](Point p) {
         if (heads.empty()) return true;
         int cx = p.x / cell, cy = p.y / cell;
         for (int y = std::max(0, cy - 1); y <= std::min(rows - 1, cy + 1); ++y)
@@ -258,8 +284,12 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
         std::pop_heap(candidates.begin(), candidates.end(), weaker);
         auto p = candidates.back();
         candidates.pop_back();
-        if (!accept(p)) continue;
-        result.push_back({float(p.x), float(p.y)});
+        // 同分、同行的连续区间按原来的列号降序逐点检查。
+        for (int x = p.right(compact); x >= p.left(compact); --x) {
+            if (!accept({x, p.y})) continue;
+            result.push_back({float(x), float(p.y)});
+            if (limit && result.size() == size_t(limit)) break;
+        }
         if (limit && result.size() == size_t(limit)) break;
     }
 #ifdef MYCV_MEMORY_STATS

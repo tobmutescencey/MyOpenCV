@@ -128,7 +128,42 @@ static void testSpatialSelection() {
     checkSelection(gray, {}, 3, true, .1, 6, 20);
 }
 
+static void testPeakRuns() {
+    using namespace mycv;
+    auto fill = [](Mat &board) {
+        for (int y = 0; y < board.rows; ++y)
+            for (int x = 0; x < board.cols; ++x)
+                board.ptr(y)[x] = ((x / 2 + y / 2) % 2) * 255;
+    };
+    auto board = Mat::zeros(85, 203, U8C1).colRange(1, 202);
+    fill(board);
+    auto mask = Mat::ones(board.rows, board.cols, U8C1);
+    for (int y = 0; y < board.rows; ++y)
+        for (int x = 0; x < board.cols; ++x)
+            mask.ptr(y)[x] = x % 2;
+    for (bool harris : {false, true}) {
+        // 同行连续峰可贡献多个输出，隔列掩码又会把每一段切成单点。
+        checkSelection(board, {}, 3, harris, .01, 0, 300);
+        checkSelection(board, mask, 3, harris, .01, 4, 13);
+        checkSelection(board, mask, 3, harris, .01, 6.5, 75);
+    }
+    // 只允许一行通过，输出数可远大于堆中记录数。
+    mask.setTo(0);
+    mask.row(41).setTo(1);
+    mask.roi({80, 41, 3, 1}).setTo(0);
+    checkSelection(board, mask, 3, false, .01, 3, 0);
+    // 对比紧凑端点和超宽图路径，覆盖超过 16 位的真实列号。
+    for (int width : {65535, 65543}) {
+        auto wide = Mat::zeros(7, width, U8C1);
+        fill(wide);
+        auto valid = Mat::zeros(7, width, U8C1);
+        valid.colRange(width - 30, width).setTo(1);
+        checkSelection(wide, valid, 3, false, .01, 2, 12);
+    }
+}
+
 int main() {
+    testPeakRuns();
     testSpatialSelection();
     testStreamingSelection();
     testBoundedSelection();

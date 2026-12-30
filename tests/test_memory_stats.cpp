@@ -113,6 +113,8 @@ int main() {
             // 针对这两组尺寸做容量回归，允许标准库按不同倍率扩容。
             CHECK(stats.candidateBytes < size_t(image.rows) * image.cols * sizeof(float));
             CHECK(stats.gridBytes < 16 * 1024);
+            if (std::string_view(name) == "dense")
+                CHECK(stats.candidateBytes <= size_t(image.rows) * 48);
         }
         std::printf("%s,%dx%d,%d,%.1f,%zu,%zu,%zu\n", name, image.cols, image.rows, limit,
                     distance, points.size(), stats.candidateBytes, stats.gridBytes);
