@@ -142,6 +142,26 @@ void reduction(int w, int h) {
     CHECK(norm(out, pyrDown(cvtColor(src, COLOR_BGR2GRAY)), NORM_INF) == 0);
 }
 
+void fixedBuffers(int w, int h) {
+    auto src = makeRandomBGR(h, w, 317);
+    auto gray = cvtColor(src, COLOR_BGR2GRAY);
+    Mat dst;
+    std::vector<std::byte> storage(80 * w);
+    Workspace fixed(storage.data(), storage.size());
+    auto check = [&](const char *name, Size size, int type, size_t bytes, auto run) {
+        dst.create(size.height, size.width, type);
+        fixed.release();
+        measure(name, src, run);
+        CHECK(calls == 0 && fixed.allocations() == 0 && fixed.peakBytes() == bytes);
+    };
+    check("blur5_fixed", {w, h}, U8C1, 32 * w, [&] { blur(gray, dst, {5, 5}, fixed); });
+    check("blur5_bgr_fixed", {w, h}, U8C3, 80 * w, [&] { blur(src, dst, {5, 5}, fixed); });
+    Size scaled{w / 2 + 1, h / 2};
+    check("resize_fixed", scaled, U8C3, 8 * (scaled.width + scaled.height),
+          [&] { resize(src, dst, scaled, fixed); });
+    check("fused_fixed", {w / 2, h / 2}, U8C1, 21 * w, [&] { pyrDownGray(src, dst, fixed); });
+}
+
 void flow(int w, int h) {
     auto gray = cvtColor(makeRandomBGR(h, w + 3, 317), COLOR_BGR2GRAY);
     auto src = gaussianBlur(gray, {5, 5}, 1.2);
@@ -156,6 +176,12 @@ void flow(int w, int h) {
     auto track = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, work); };
     measure("lk_cold", a, track);
     measure("lk_warm", a, track);
+    auto warmCalls = calls.load();
+    work.release();
+    std::vector<std::byte> storage(20 * w);
+    Workspace fixed(storage.data(), storage.size());
+    measure("lk_fixed", a, [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fixed); });
+    CHECK(calls == warmCalls && fixed.allocations() == 0 && fixed.peakBytes() == storage.size());
     CHECK(std::count(status.begin(), status.end(), 1) > 90);
 }
 
@@ -205,6 +231,8 @@ int main() {
         images(s.width, s.height);
         CHECK(live == baseline);
         reduction(s.width, s.height);
+        CHECK(live == baseline);
+        fixedBuffers(s.width, s.height);
         CHECK(live == baseline);
         flow(s.width, s.height);
         CHECK(live == baseline);

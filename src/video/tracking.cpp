@@ -115,7 +115,7 @@ struct Tracker {
 
 template <bool Gray = false>
 static void reduceLevel(const Mat &input, Mat &dst, std::pmr::memory_resource *pool) {
-    MYCV_ASSERT(!input.empty() && (input.type == U8C1 || input.type == U8C3));
+    MYCV_ASSERT(!input.empty() && (input.type == U8C3 || (!Gray && input.type == U8C1)));
     Mat src = detail::readable(input, dst);
     const int type = Gray ? U8C1 : src.type;
     const int cn = channels(type);
@@ -154,7 +154,6 @@ static void reduceLevel(const Mat &input, Mat &dst, std::pmr::memory_resource *p
 }
 
 void pyrDownGray(const Mat &bgr, Mat &dst, Workspace &workspace) {
-    MYCV_ASSERT(bgr.type == U8C3);
     reduceLevel<true>(bgr, dst, WorkspaceAccess::get(workspace));
 }
 

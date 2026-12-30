@@ -523,3 +523,17 @@ OMP_NUM_THREADS=1 "$d/test_memory_stats"
 OMP_NUM_THREADS=4 taskset -c 0-3 "$d/tests/bench" --stabilizer > /dev/null
 OMP_NUM_THREADS=4 taskset -c 0-3 "$d/tests/bench" --stabilizer > "$d/time.csv"
 ```
+
+## 固定容量工作空间
+
+[原始计时](fixed-fusion.csv) · [工作空间预算和堆申请](memory.md#固定容量工作空间)
+
+GCC 15.2 Release，开启 MYCV_MEMORY_STATS。设置 OMP_NUM_THREADS、OPENBLAS_NUM_THREADS、MKL_NUM_THREADS 为 1，OMP_DYNAMIC 为 FALSE。用 `taskset -c 0 build/fixed-after/tests/bench --fusion` 与 d6b6427 的 fixed-before 构建交替运行三轮。下表取三轮各 21 次计时的 p50 中位数，单位 ms。融合降采样均复用输出，固定缓冲在计时前准备。
+
+| 尺寸 | 原动态复用 | 当前动态复用 | 固定容量 |
+|---|---:|---:|---:|
+| 640×480 | 0.194625 | 0.194777 | 0.194825 |
+| 1280×720 | 0.571787 | 0.571572 | 0.571311 |
+| 1920×1080 | 1.294233 | 1.291239 | 1.295211 |
+
+三个尺寸下动态复用的变化均小于 0.3%。固定模式的收益是可预先限定临时向量容量，计时未显示明显加速。

@@ -196,6 +196,9 @@ void fusion(Size size) {
     gray.release();
     measure("fused_local", size, "mycv", [&] { pyrDownGray(src, dst); });
     measure("fused_gray_down", size, "mycv", [&] { pyrDownGray(src, dst, workspace); });
+    std::vector<std::byte> storage(workspace.peakBytes() + alignof(int) - 1);
+    Workspace fixed(storage.data(), storage.size());
+    measure("fused_fixed", size, "mycv", [&] { pyrDownGray(src, dst, fixed); });
     std::fprintf(stderr, "%dx%d workspace %zu bytes\n", size.width, size.height,
                  workspace.reservedBytes());
 }

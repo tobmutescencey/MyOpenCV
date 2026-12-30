@@ -73,7 +73,7 @@ cmake --build build/release --target sample_video
 
 ## 内存与计算后端
 
-- [工作空间](docs/guide.md#复用临时缓冲区)复用方框滤波、缩放和稀疏光流的临时缓冲。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。合成序列的逐帧开销见[防抖分配分析](docs/benchmarks/README.md#防抖分配次数)。
+- [工作空间](docs/guide.md#复用临时缓冲区)支持动态缓存和外部固定缓冲，可限制方框滤波、缩放、融合降采样及稀疏光流的临时向量用量。每路视频单独使用一个防抖实例，调用 `process(frame, dst)` 可复用输出。合成序列的逐帧开销见[防抖分配分析](docs/benchmarks/README.md#防抖分配次数)。
 - [行流水线](docs/guide.md#行流水线)用环形缓存保存滤波需要的行。`pyrDownGray` 融合灰度转换和降采样，省去整幅中间灰度图。
 - [ORB 逐行选点](docs/benchmarks/README.md#orb-逐行选点)只在 FAST 候选位置计算 Harris 分数，每层按配额保留最强点。
 - [Canny 边缘连接](docs/benchmarks/README.md#canny-八邻域连接)借用标记图记录搜索路径。720p 随机纹理的额外分配峰值从 6.91 MiB 降至 0.91 MiB。
