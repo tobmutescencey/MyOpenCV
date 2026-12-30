@@ -14,6 +14,10 @@ namespace mycv {
 namespace {
 int half(int n) { return n / 2 + n % 2; }
 
+bool canReduce(int w, int h, Size window) {
+    return half(w) > window.width && half(h) > window.height;
+}
+
 void checkPyramid(const Mat &gray, Size window, int maxLevel) {
     MYCV_ASSERT(!gray.empty() && gray.type == U8C1 && maxLevel >= 0);
     MYCV_ASSERT(window.width >= 3 && window.height >= 3 && window.width % 2 && window.height % 2);
@@ -188,8 +192,7 @@ std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window, int maxLe
 
 void detail::downsample(Pyramid &levels, Workspace &workspace, Size window, int maxLevel) {
     int n = 1;
-    while (n <= maxLevel && half(levels[n - 1].cols) > window.width &&
-           half(levels[n - 1].rows) > window.height) {
+    while (n <= maxLevel && canReduce(levels[n - 1].cols, levels[n - 1].rows, window)) {
         if (n == int(levels.size())) levels.emplace_back();
         // 防抖器按值复制后，两路视频不得互相覆盖。
         if (levels[n].owner.use_count() > 1) levels[n].release();
@@ -212,6 +215,29 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
                           std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
                           std::vector<float> &error, Workspace &workspace, Size window,
                           int maxLevel, int maxIterations, double epsilon, double minEigenvalue) {
+    LKCache cache;
+    calcOpticalFlowPyrLK(prev, next, prevPoints, nextPoints, status, error, workspace, cache,
+                         window, maxLevel, maxIterations, epsilon, minEigenvalue);
+}
+
+void LKCache::release() noexcept {
+    detail::Pyramid().swap(a_);
+    detail::Pyramid().swap(b_);
+}
+
+std::size_t LKCache::pixelBytes() const noexcept {
+    size_t bytes = 0;
+    for (auto levels : {&a_, &b_})
+        for (size_t i = 1; i < levels->size(); ++i)
+            bytes += size_t((*levels)[i].rows) * (*levels)[i].cols;
+    return bytes;
+}
+
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Workspace &workspace, LKCache &cache,
+                          Size window, int maxLevel, int maxIterations, double epsilon,
+                          double minEigenvalue) {
     checkPyramid(prev, window, maxLevel);
     MYCV_ASSERT(next.type == U8C1 && next.rows == prev.rows && next.cols == prev.cols &&
                 !next.empty());
@@ -223,7 +249,36 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
         error.clear();
         return;
     }
-    detail::Pyramid a{prev}, b{next};
+    // 先核对两座金字塔的总预算，再改动缓存。逐层扣减避免尺寸乘法溢出。
+    size_t remaining = cache.limit_;
+    int count = 1;
+    int w = prev.cols, h = prev.rows;
+    while (count <= maxLevel && canReduce(w, h, window)) {
+        w = half(w);
+        h = half(h);
+        if (remaining / 2 / h < size_t(w)) throw std::bad_alloc();
+        remaining -= 2 * size_t(w) * h;
+        ++count;
+    }
+
+    auto &a = cache.a_;
+    auto &b = cache.b_;
+    // 尺寸变化时先释放两侧旧像素，避免新旧分辨率短暂共存。
+    for (auto levels : {&a, &b}) {
+        if (levels->size() > 1 &&
+            ((*levels)[1].cols != half(prev.cols) || (*levels)[1].rows != half(prev.rows)))
+            levels->clear();
+        levels->resize(count);
+    }
+    a[0] = prev;
+    b[0] = next;
+    struct ReleaseInputs {
+        detail::Pyramid &first, &second;
+        ~ReleaseInputs() {
+            first[0].release();
+            second[0].release();
+        }
+    } inputs{a, b};
     detail::downsample(a, workspace, window, maxLevel);
     detail::downsample(b, workspace, window, maxLevel);
     detail::trackLevels(workspace, a, b, prevPoints, nextPoints, status, error, window,

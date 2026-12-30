@@ -553,6 +553,25 @@ for (size_t i = 0; i < points.size(); ++i) {
 - `calcOpticalFlowPyrLK` 从粗层到细层传递位移，用双线性插值采样，按模板的 Scharr 梯度迭代。默认窗口 21×21，最多迭代 30 次，步长阈值 0.01 像素，最小特征值阈值 0.0001。窗口边长必须为至少 3 的奇数，面积最多 1048576 像素。
 - 输出顺序与输入一致，允许原地更新点集。纹理不足或点中心越界时 status 为 0，坐标保留输入值，error 为正无穷。成功时 error 为末帧与模板窗口的灰度平均绝对差。遮挡、重复纹理或大幅光照变化仍可能导致误跟踪。
 
+### 复用光流金字塔
+
+连续处理同尺寸灰度帧时，在循环外创建工作空间和 `LKCache`。以下容量适用于 1280×720、默认窗口和三层降采样。
+
+```cpp
+alignas(std::max_align_t) std::byte scratch[25600];
+mycv::Workspace work(scratch, sizeof scratch);
+mycv::LKCache cache(604800);
+
+// 循环内复用上例的输出向量
+mycv::calcOpticalFlowPyrLK(prev, next, points, tracked, status, error, work, cache);
+```
+
+每次调用重新计算两帧的降采样结果，可直接改写输入像素或切换帧对。缓存不保留输入引用。每个并发任务各用一套缓存与工作空间，缓存不可复制。未传缓存时，调用结束即释放金字塔。
+
+- `LKCache()` 默认不设额外上限。传入的字节上限只计两帧第 1 层及以上的灰度像素。初次使用或改变尺寸时按需从堆分配。层表、控制块、输出向量和 Workspace 另计。
+- 有点待跟踪时先核对预算。超限抛出 `std::bad_alloc` 并保留已有缓存。零预算可用 `maxLevel = 0`。空点集会清空输出并保留缓存。
+- `pixelBytes()` 返回当前保留的像素字节数。`release()` 释放像素和层表并保留预算。切换尺寸后按新层级重新使用或分配存储。详见[计算方法和实测](benchmarks/memory.md#双帧金字塔缓存)。
+
 ## 视频防抖
 
 ```bash

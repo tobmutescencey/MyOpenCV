@@ -1,6 +1,6 @@
 #pragma once
-#include <mycv/core/workspace.hpp>
 #include <mycv/core/mat.hpp>
+#include <mycv/core/workspace.hpp>
 #include <vector>
 
 namespace mycv {
@@ -29,4 +29,29 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
                           std::vector<float> &error, Workspace &workspace, Size window = {21, 21},
                           int maxLevel = 3, int maxIterations = 30, double epsilon = .01,
                           double minEigenvalue = 1e-4);
+
+// 两帧的降采样层按尺寸复用，每次重新计算。预算只含两座金字塔的像素。
+class LKCache {
+  public:
+    explicit LKCache(std::size_t maxPixelBytes = std::size_t(-1)) : limit_(maxPixelBytes) {}
+    LKCache(const LKCache &) = delete;
+    LKCache &operator=(const LKCache &) = delete;
+    std::size_t pixelBytes() const noexcept;
+    void release() noexcept;
+
+  private:
+    std::size_t limit_;
+    std::vector<Mat> a_, b_;
+    friend void calcOpticalFlowPyrLK(const Mat &, const Mat &, const std::vector<Point2f> &,
+                                     std::vector<Point2f> &, std::vector<uint8_t> &,
+                                     std::vector<float> &, Workspace &, LKCache &, Size, int, int,
+                                     double, double);
+};
+
+// 超过像素预算抛 std::bad_alloc。缓存和工作空间均限串行使用。
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Workspace &workspace, LKCache &cache,
+                          Size window = {21, 21}, int maxLevel = 3, int maxIterations = 30,
+                          double epsilon = .01, double minEigenvalue = 1e-4);
 } // namespace mycv

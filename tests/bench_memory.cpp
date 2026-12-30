@@ -182,6 +182,13 @@ void flow(int w, int h) {
     Workspace fixed(storage.data(), storage.size());
     measure("lk_fixed", a, [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fixed); });
     CHECK(calls == warmCalls && fixed.allocations() == 0 && fixed.peakBytes() == storage.size());
+    const size_t pixels = size_t(w) * h * 42 / 64; // 两帧，各三层，宽高均为 8 的倍数。
+    LKCache cache(pixels);
+    auto cached = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, fixed, cache); };
+    measure("lk_cache_init", a, cached);
+    CHECK(cache.pixelBytes() == pixels);
+    measure("lk_cache_warm", a, cached);
+    CHECK(calls == 0 && requested == 0);
     CHECK(std::count(status.begin(), status.end(), 1) > 90);
 }
 

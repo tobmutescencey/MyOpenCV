@@ -69,13 +69,47 @@ int main() {
     std::printf("Translation (16,-8): %d/%zu within 0.05 px\n", correct, initial.size());
     CHECK(correct >= 38);
 
+    // 奇数尺寸逐层向上取半。缓存只持有两帧的降采样像素。
+    constexpr size_t bytes = 2 * (210 * 160 + 105 * 80 + 53 * 40);
+    LKCache cache(bytes), small(bytes - 1), zero(0);
+    Workspace work, empty(nullptr, 0);
+    auto owners = src.owner.use_count();
+    auto run = [&](LKCache &storage, Workspace &pool, int level = 3) {
+        Points result = initial;
+        std::vector<uint8_t> valid;
+        std::vector<float> residual;
+        calcOpticalFlowPyrLK(src, moved, result, result, valid, residual, pool, storage,
+                             {21, 21}, level);
+        if (level == 3) {
+            CHECK(valid == status && residual == errors);
+            for (size_t i = 0; i < result.size(); ++i)
+                CHECK(result[i].x == tracked[i].x && result[i].y == tracked[i].y);
+        }
+    };
+    run(zero, work, 0);
+    CHECK(zero.pixelBytes() == 0);
+    run(small, work, 1);
+    CHECK(throwsAs<std::bad_alloc>([&] { run(small, work); }));
+    CHECK(small.pixelBytes() == 2 * 210 * 160);
+    run(small, work, 1);
+    CHECK(throwsAs<std::bad_alloc>([&] { run(cache, empty); }));
+    CHECK(src.owner.use_count() == owners && moved.owner.use_count() == 1);
+    run(cache, work);
+    CHECK(cache.pixelBytes() == bytes && src.owner.use_count() == owners);
+    run(cache, work, 0);
+    CHECK(cache.pixelBytes() == 0);
+    run(cache, work);
+    cache.release();
+    CHECK(cache.pixelBytes() == 0);
+    run(cache, work);
+
     // 连续裁剪同一张图形成 12 步运动，逐帧传递结果，再反向追踪回初始帧。
     auto sequence = [&](int frame) { return src.roi({40 - 2 * frame, 10 + frame, 360, 280}); };
     tracked = initial;
     int last = 0;
     for (int step = 1; step <= 24; ++step) {
         int frame = step <= 12 ? step : 24 - step;
-        calcOpticalFlowPyrLK(sequence(last), sequence(frame), tracked, tracked, status, errors);
+        calcOpticalFlowPyrLK(sequence(last), sequence(frame), tracked, tracked, status, errors, work, cache);
         for (size_t i = 0; i < tracked.size(); ++i) {
             CHECK(status[i]);
             CHECK(std::hypot(tracked[i].x - initial[i].x - 2 * frame,
