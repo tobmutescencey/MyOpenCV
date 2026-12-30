@@ -1,3 +1,4 @@
+#include "../geometry/ransac.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -101,8 +102,9 @@ bool consider(Consensus &best, const Mat &h, const Points &src, const Points &ds
             trial.error += error;
         }
     }
-    if (trial.ids.size() < 4 || trial.ids.size() < best.ids.size()) return false;
-    if (trial.ids.size() == best.ids.size() && trial.error >= best.error) return false;
+    if (!detail::betterConsensus(trial.ids.size(), trial.error, best.ids.size(),
+                                 best.error, 4))
+        return false;
     best = std::move(trial);
     return true;
 }
@@ -147,11 +149,8 @@ Mat findHomography(const Points &src, const Points &dst, int method, double thre
         if (!consider(best, fit(src, dst, sample), src, dst, limit)) continue;
         if (best.ids.size() == src.size()) break;
         // 无放回抽取四个内点的概率，按目标置信度收紧迭代上限。
-        double probability = 1;
-        for (int j = 0; j < 4; ++j)
-            probability *= double(best.ids.size() - j) / (n - j);
-        double count = std::ceil(std::log1p(-confidence) / std::log1p(-probability));
-        if (count < maxIters) maxIters = int(count);
+        maxIters = detail::iterationLimit(n, int(best.ids.size()), 4, confidence,
+                                           maxIters);
     }
     for (int pass = 0; pass < 3 && best.ids.size() > 4; ++pass) {
         auto h = fit(src, dst, best.ids);

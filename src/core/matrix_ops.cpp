@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include <climits>
 #include <cstring>
 #include <mycv/core/check.hpp>
@@ -6,7 +7,7 @@
 namespace mycv {
 void transpose(const Mat &src, Mat &dst) {
     MYCV_ASSERT(!src.empty());
-    if (src.owner == dst.owner) return transpose(src.clone(), dst);
+    if (detail::overlaps(src, dst)) return transpose(src.clone(), dst);
     dst.create(src.cols, src.rows, src.type);
     const size_t es = elemSize(src.type);
     for (int y = 0; y < src.rows; ++y) {
@@ -34,7 +35,7 @@ void concat(std::vector<Mat> inputs, Mat &dst, bool horizontal) {
         const int n = horizontal ? m.cols : m.rows;
         MYCV_ASSERT(n <= INT_MAX - length);
         length += n;
-        if (m.owner == dst.owner) m = m.clone();
+        if (detail::overlaps(m, dst)) m = m.clone();
     }
     dst.create(horizontal ? first.rows : length, horizontal ? length : first.cols, first.type);
     int x = 0, y = 0;
@@ -68,7 +69,7 @@ Mat vconcat(const Mat &a, const Mat &b) {
 void repeat(const Mat &src, int ny, int nx, Mat &dst) {
     MYCV_ASSERT(!src.empty() && ny > 0 && nx > 0);
     MYCV_ASSERT(ny <= INT_MAX / src.rows && nx <= INT_MAX / src.cols);
-    if (src.owner == dst.owner) return repeat(src.clone(), ny, nx, dst);
+    if (detail::overlaps(src, dst)) return repeat(src.clone(), ny, nx, dst);
     dst.create(src.rows * ny, src.cols * nx, src.type);
     const size_t bytes = size_t(src.cols) * elemSize(src.type);
     for (int y = 0; y < dst.rows; ++y) {

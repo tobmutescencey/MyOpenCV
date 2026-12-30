@@ -1,0 +1,39 @@
+name: C++ checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [release, scalar, sanitizer]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install comparison and media libraries
+        if: matrix.profile == 'release'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopencv-dev libjpeg-dev libsdl2-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+      - name: Configure release
+        if: matrix.profile == 'release'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMYCV_BUILD_BENCH=ON
+      - name: Configure portable kernels without OpenMP
+        if: matrix.profile == 'scalar'
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DMYCV_SIMD=OFF \
+            -DMYCV_OPENMP=OFF -DMYCV_BUILD_COMPARE_TESTS=OFF
+      - name: Configure minimal sanitizer build
+        if: matrix.profile == 'sanitizer'
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMYCV_MEMORY_STATS=ON \
+            -DMYCV_OPENMP=OFF -DMYCV_FFMPEG=OFF -DMYCV_BUILD_COMPARE_TESTS=OFF \
+            -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=ON -DCMAKE_DISABLE_FIND_PACKAGE_SDL2=ON \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-omit-frame-pointer"
+      - run: cmake --build build --parallel 4
+      - name: Run regression tests
+        env:
+          OMP_NUM_THREADS: "4"
+          UBSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --no-tests=error

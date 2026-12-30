@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include <climits>
 #include <cstring>
 #include <mycv/core/channels.hpp>
@@ -6,7 +7,7 @@
 namespace mycv {
 void extractChannel(const Mat &src, Mat &dst, int channel) {
     MYCV_ASSERT(!src.empty() && channel >= 0 && channel < channels(src.type));
-    if (src.owner == dst.owner) return extractChannel(src.clone(), dst, channel);
+    if (detail::overlaps(src, dst)) return extractChannel(src.clone(), dst, channel);
     const size_t bytes = elemSize1(src.type), stride = elemSize(src.type);
     dst.create(src.rows, src.cols, depthOf(src.type));
     for (int y = 0; y < src.rows; ++y) {
@@ -47,7 +48,7 @@ void merge(const std::vector<Mat> &planes, Mat &dst) {
         MYCV_ASSERT(depthOf(plane.type) == depth);
         MYCV_ASSERT(channels(plane.type) <= (INT_MAX >> 3) + 1 - count);
         count += channels(plane.type);
-        overlap |= plane.owner == dst.owner;
+        overlap |= detail::overlaps(plane, dst);
     }
     Mat temp;
     Mat &out = overlap ? temp : dst;

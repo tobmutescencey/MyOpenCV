@@ -1,4 +1,5 @@
 #pragma once
+#include <mycv/core/workspace.hpp>
 
 #include <mycv/core/mat.hpp>
 #include <mycv/core/types.hpp>
@@ -36,6 +37,8 @@ void convolve2D(const Mat &input, Mat &dst, const Mat &kernel, Point anchor = {-
 // 方框均值滤波，ksize 必须是正的奇数
 Mat blur(const Mat &src, Size ksize, BorderType border = BORDER_REFLECT_101);
 void blur(const Mat &input, Mat &dst, Size ksize, BorderType border = BORDER_REFLECT_101);
+void blur(const Mat &input, Mat &dst, Size ksize, Workspace &workspace,
+          BorderType border = BORDER_REFLECT_101);
 
 // Sobel 求一阶梯度，(dx,dy) 为 (1,0) 时沿 x 求导，(0,1) 时沿 y 求导。
 // 仅支持 ksize=3。需要保留负梯度时可选 DEPTH_16S 或浮点深度。
@@ -44,7 +47,8 @@ Mat sobel(const Mat &src, int dx, int dy, int ksize = 3, int ddepth = -1,
 void sobel(const Mat &input, Mat &dst, int dx, int dy, int ksize = 3, int ddepth = -1,
            BorderType border = BORDER_REFLECT_101);
 
-// 高斯加权平滑，核宽高为正奇数。sigmaY<=0 时沿用 sigmaX，仍非正时按核尺寸选权重。
+// 高斯加权平滑，sigmaX 和 sigmaY 必须有限。核宽高为正奇数。sigmaY<=0 时沿用
+// sigmaX，仍非正时按核尺寸选权重。
 Mat gaussianBlur(const Mat &src, Size ksize, double sigmaX = 0, double sigmaY = 0,
                  BorderType border = BORDER_REFLECT_101);
 void gaussianBlur(const Mat &input, Mat &dst, Size ksize, double sigmaX = 0, double sigmaY = 0,
@@ -66,6 +70,7 @@ void laplacian(const Mat &input, Mat &dst, int ksize = 1, int ddepth = -1,
                BorderType border = BORDER_REFLECT_101);
 
 // 对 U8C1 同时计算 3×3 Sobel 水平和垂直梯度，输出为两个不同的 S16C1 矩阵。
+// 输出视图交叠时为 dy 分配独立存储。
 void spatialGradient(const Mat &src, Mat &dx, Mat &dy);
 
 } // namespace mycv

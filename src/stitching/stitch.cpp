@@ -1,4 +1,4 @@
-#include "detail.hpp"
+#include "../core/parallel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <mycv/core/check.hpp>
@@ -6,7 +6,7 @@
 #include <mycv/features2d/features2d.hpp>
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/geom.hpp>
-#include <mycv/imgproc/stitch.hpp>
+#include <mycv/stitching/stitch.hpp>
 
 namespace mycv {
 namespace {

@@ -1,8 +1,107 @@
 #include "test_utils.hpp"
 #include <mycv/mycv.hpp>
+#include <algorithm>
 #include <cmath>
+#include <limits>
+
+// 用完整响应图和朴素两两距离做参照，独立检查行缓存、阈值、并列顺序与间距。
+static void checkSelection(const mycv::Mat &src, const mycv::Mat &mask, int block, bool harris,
+                           double quality, double distance, int limit) {
+    using namespace mycv;
+    auto scores = harris ? cornerHarris(src, block, 3, .04) : cornerMinEigenVal(src, block);
+    auto valid = [&](int x, int y) { return mask.empty() || mask.ptr(y)[x]; };
+    float best = 0;
+    for (int y = 0; y < src.rows; ++y)
+        for (int x = 0; x < src.cols; ++x)
+            if (valid(x, y)) best = std::max(best, scores.at<float>(y, x));
+
+    // 从右下向左上枚举，稳定排序后同分时仍按行、列降序。
+    std::vector<Point> peaks;
+    for (int y = src.rows - 2; y > 0; --y)
+        for (int x = src.cols - 2; x > 0; --x) {
+            float center = scores.at<float>(y, x);
+            if (!valid(x, y) || center <= best * quality) continue;
+            bool peak = true;
+            for (int j = -1; j <= 1; ++j)
+                for (int i = -1; i <= 1; ++i)
+                    if (scores.at<float>(y + j, x + i) > center) peak = false;
+            if (peak) peaks.push_back({x, y});
+        }
+    std::stable_sort(peaks.begin(), peaks.end(), [&](Point a, Point b) {
+        return scores.at<float>(a.y, a.x) > scores.at<float>(b.y, b.x);
+    });
+    std::vector<Point> expected;
+    for (auto p : peaks) {
+        bool close = false;
+        for (auto q : expected)
+            if (std::hypot(p.x - q.x, p.y - q.y) < distance) close = true;
+        if (!close) expected.push_back(p);
+        if (limit && int(expected.size()) == limit) break;
+    }
+    auto points = goodFeaturesToTrack(src, limit, quality, distance, mask, block, harris);
+    CHECK(points.size() == expected.size());
+    for (size_t i = 0; i < std::min(points.size(), expected.size()); ++i)
+        CHECK(points[i].x == expected[i].x && points[i].y == expected[i].y);
+}
+
+static void testStreamingSelection() {
+    using namespace mycv;
+    auto gray = cvtColor(makeRandomBGR(37, 57, 31), COLOR_BGR2GRAY).roi({1, 2, 53, 33});
+    auto mask = Mat::zeros(34, 55, U8C1).roi({1, 0, 53, 33});
+    for (int y = 0; y < mask.rows; ++y)
+        for (int x = 0; x < mask.cols; ++x)
+            mask.ptr(y)[x] = (x + 2 * y) % 3;
+    // 弱角点先出现，强角点在末尾提高整图阈值。
+    auto late = Mat::zeros(33, 53, U8C1);
+    late.roi({3, 2, 8, 8}).setTo(32);
+    late.roi({22, 26, 9, 7}).setTo(255);
+    for (bool harris : {false, true}) {
+        checkSelection(late, {}, 3, harris, .2, 0, 0);
+        checkSelection(late, mask, 2, harris, .01, 1, 0);
+        for (int block : {2, 3, 7}) {
+            checkSelection(gray, mask, block, harris, .15, 3.5, 17);
+            checkSelection(gray, {}, block, harris, .01, 0, 0);
+            checkSelection(gray, {}, block, harris, 1, 0, 0);
+        }
+    }
+    for (int n : {1, 2, 3, 4}) {
+        checkSelection(gray.rowRange(0, n), {}, 5, false, .01, 2, 0);
+        checkSelection(gray.colRange(0, n), {}, 5, false, .01, 2, 0);
+    }
+}
+
+static void testBoundedSelection() {
+    using namespace mycv;
+    auto board = Mat::zeros(45, 72, U8C1).colRange(1, 70);
+    auto mask = Mat::zeros(45, 72, U8C1).colRange(2, 71);
+    for (int y = 0; y < board.rows; ++y)
+        for (int x = 0; x < board.cols; ++x) {
+            board.ptr(y)[x] = ((x / 2 + y / 2) % 2) * 255;
+            mask.ptr(y)[x] = (x + 3 * y) % 5;
+        }
+    // 同分平台触发多次分批筛选。按分数直接截取前 7 名无法满足间距。
+    for (bool harris : {false, true}) {
+        for (double distance : {0., 1., 1.01, 2., 2.5, 5.}) {
+            checkSelection(board, {}, 3, harris, .01, distance, 7);
+            checkSelection(board, mask, 3, harris, .01, distance, 7);
+        }
+        checkSelection(board, {}, 3, harris, .01, 4, 1);
+        checkSelection(board, {}, 3, harris, .01, 5, 0);
+        checkSelection(board, {}, 3, harris, .01, 1e100, std::numeric_limits<int>::max());
+    }
+    // 多批弱候选之后才出现强响应，部分先前保留的点也会被最终阈值淘汰。
+    for (int y = 0; y < 39; ++y)
+        for (int x = 0; x < board.cols; ++x) board.ptr(y)[x] /= 16;
+    checkSelection(board, mask, 3, false, .01, 2, 10);
+    checkSelection(board, {}, 3, true, .1, 2, 10);
+    auto random = cvtColor(makeRandomBGR(99, 129, 32), COLOR_BGR2GRAY);
+    for (bool harris : {false, true})
+        checkSelection(random, {}, 3, harris, .01, 2, 13);
+}
 
 int main() {
+    testStreamingSelection();
+    testBoundedSelection();
     using namespace mycv;
     Mat src = Mat::zeros(24, 24, U8C1);
     CHECK(goodFeaturesToTrack(src, 0, .01, 1).empty());

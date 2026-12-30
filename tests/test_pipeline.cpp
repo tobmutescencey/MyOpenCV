@@ -1,4 +1,7 @@
+#include "../src/imgproc/row_pipeline.hpp"
+#include <algorithm>
 #include <cmath>
+#include <vector>
 #include <cstring>
 #include <mycv/core/check.hpp>
 #include <mycv/mycv.hpp>
@@ -12,7 +15,77 @@ static void same(const Mat &a, const Mat &b) {
         MYCV_ASSERT(!std::memcmp(a.ptr(y), b.ptr(y), a.cols * elemSize(a.type)));
 }
 
+// 5 行输入，窗口高 3、步长 2。三次输出应只生产 7 行，覆盖 4 次。
+static void testRowSchedule() {
+    Mat src(5, 1, U8C1);
+    for (int i = 0; i < 5; ++i) src.ptr(i)[0] = uint8_t(i);
+    const int reflected[] = {1, 0, 1, 2, 3, 4, 3};
+    int produced = 0, consumed = 0;
+    auto produce = [&](const uint8_t *input, int *row, bool replacing) {
+        MYCV_ASSERT(produced < 7 && input[0] == reflected[produced]);
+        MYCV_ASSERT(replacing == (produced >= 3));
+        if (replacing) MYCV_ASSERT(*row == produced - 3);
+        *row = produced++;
+    };
+    auto consume = [&](int y, auto window) {
+        MYCV_ASSERT(y == consumed && produced == 2 * y + 3);
+        for (int j = 0; j < 3; ++j) MYCV_ASSERT(*window(j) == 2 * y + j);
+        ++consumed;
+    };
+    detail::streamRows<int>(src, 1, 3, 1, 2, BORDER_REFLECT_101,
+                            std::pmr::new_delete_resource(), produce, consume);
+    MYCV_ASSERT(produced == 7 && consumed == 3);
+}
+
+static void testMedian() {
+    // 穷举 3×3 的全部二值排列，第五个数由多数决定。
+    Mat bits(3, 3, U8C1);
+    for (int mask = 0; mask < 512; ++mask) {
+        int ones = 0;
+        for (int i = 0; i < 9; ++i) {
+            int bit = (mask >> i) & 1;
+            bits.ptr(i / 3)[i % 3] = 255 * bit;
+            ones += bit;
+        }
+        MYCV_ASSERT(medianBlur(bits, 3).ptr(1)[1] == (ones >= 5 ? 255 : 0));
+    }
+
+    std::mt19937 rng(317);
+    for (int cn : {1, 3, 4})
+        for (int w : {1, 2, 7, 18, 35})
+            for (int k : {1, 3, 5, 15}) {
+                Mat parent(5, w + 3, makeType(DEPTH_8U, cn));
+                auto src = parent.colRange(1, w + 1);
+                auto dst = parent.colRange(2, w + 2);
+                for (int y = 0; y < src.rows; ++y)
+                    for (int i = 0; i < w * cn; ++i)
+                        src.ptr(y)[i] = uint8_t(rng());
+                Mat ref(src.rows, w, src.type);
+                std::vector<uint8_t> values;
+                for (int y = 0; y < src.rows; ++y)
+                    for (int x = 0; x < w; ++x)
+                        for (int c = 0; c < cn; ++c) {
+                            values.clear();
+                            for (int j = -k / 2; j <= k / 2; ++j) {
+                                auto row = src.ptr(std::clamp(y + j, 0, src.rows - 1));
+                                for (int i = -k / 2; i <= k / 2; ++i)
+                                    values.push_back(row[std::clamp(x + i, 0, w - 1) * cn + c]);
+                            }
+                            std::sort(values.begin(), values.end());
+                            ref.ptr(y)[x * cn + c] = values[values.size() / 2];
+                        }
+                auto copy = src.clone();
+                medianBlur(copy, copy, k);
+                same(copy, ref);
+                medianBlur(src, dst, k);
+                MYCV_ASSERT(dst.owner == parent.owner);
+                same(dst, ref);
+            }
+}
+
 int main() {
+    testMedian();
+    testRowSchedule();
     std::mt19937 gen(42);
     Mat parent;
     parent.create(21, 41, U8C3);
@@ -50,6 +123,15 @@ int main() {
                  sobel(gray, 1, 0, 3, depth, border));
             same(filter2D(gray, depth, k, {0, 2}, 4, border),
                  sepFilter2D(gray, depth, x, y, {0, 2}, 4, border));
+        }
+        // 核比图宽、恰好等宽、左右端锚点，以及只有一列内部区的情况。
+        for (int width : {1, 2, 3, 4, 11}) {
+            auto narrow = src.colRange(0, width);
+            for (int ax : {0, 1, 2}) {
+                Point anchor{ax, 1};
+                same(filter2D(narrow, DEPTH_64F, k, anchor, 0, border),
+                     sepFilter2D(narrow, DEPTH_64F, x, y, anchor, 0, border));
+            }
         }
         auto pad = copyMakeBorder(src, 2, 2, 2, 2, border);
         same(src, pad.roi({2, 2, src.cols, src.rows}));

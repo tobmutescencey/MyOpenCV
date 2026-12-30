@@ -5,7 +5,30 @@
 using namespace mycv;
 using Points = std::vector<Point2f>;
 
+static void testFused() {
+    Workspace work;
+    for (Size size : {Size{1, 1}, {1, 19}, {16, 1}, {2, 2}, {35, 26}, {641, 481}}) {
+        auto bgr = makeRandomBGR(size.height + 2, size.width + 4, 19)
+                       .roi({1, 1, size.width, size.height});
+        auto expected = pyrDown(cvtColor(bgr, COLOR_BGR2GRAY));
+        Mat parent(expected.rows + 2, expected.cols + 2, U8C1, 77);
+        auto dst = parent.roi({1, 1, expected.cols, expected.rows});
+        pyrDownGray(bgr, dst, work);
+        auto count = work.allocations();
+        pyrDownGray(bgr, dst, work);
+        CHECK(count == work.allocations());
+        CHECK(dst.owner == parent.owner && parent.ptr(0)[0] == 77);
+        CHECK(norm(expected, dst, NORM_INF) == 0);
+        CHECK(norm(expected, pyrDownGray(bgr), NORM_INF) == 0);
+        pyrDownGray(bgr, bgr);
+        CHECK(norm(expected, bgr, NORM_INF) == 0);
+    }
+    CHECK_THROWS(pyrDownGray(Mat()));
+    CHECK_THROWS(pyrDownGray(Mat::zeros(10, 10, U8C1)));
+}
+
 int main() {
+    testFused();
     auto src = cvtColor(makeRandomBGR(323, 427, 123), COLOR_BGR2GRAY).roi({4, 2, 419, 319});
     auto levels = buildOpticalFlowPyramid(src);
     CHECK(levels.size() == 4 && levels[0].data == src.data);

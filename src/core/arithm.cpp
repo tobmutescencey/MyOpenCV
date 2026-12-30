@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include <mycv/core/arithm.hpp>
 #include <mycv/core/check.hpp>
 
@@ -46,8 +47,8 @@ template <class Op> void binaryOp(const Mat &src1, const Mat &src2, Mat &dst, Op
     MYCV_ASSERT(src1.type == src2.type);
 
     // 不同视图可能部分重叠，先保存输入，避免覆盖尚未读取的像素。
-    const Mat a = src1.owner == dst.owner && &src1 != &dst ? src1.clone() : src1;
-    const Mat b = src2.owner == dst.owner && &src2 != &dst ? src2.clone() : src2;
+    const Mat a = detail::overlaps(src1, dst) && &src1 != &dst ? src1.clone() : src1;
+    const Mat b = detail::overlaps(src2, dst) && &src2 != &dst ? src2.clone() : src2;
     dst.create(a.rows, a.cols, a.type);
 
     detail::dispatch(depthOf(a.type),

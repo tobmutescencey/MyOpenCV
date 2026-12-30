@@ -400,6 +400,8 @@ static void testFilterDepths() {
             cv::Sobel(input, expected, depth, 1, 0, 3, 1, 0, border);
             compare(mycv::sobel(src, 1, 0, 3, depth, border));
             compare(mycv::sepFilter2D(src, depth, kx, ky, {-1, -1}, 0, border));
+            cv::Sobel(input, expected, depth, 0, 1, 3, 1, 0, border);
+            compare(mycv::sobel(src, 0, 1, 3, depth, border));
             cv::Scharr(input, expected, depth, 0, 1, 1, 0, border);
             compare(mycv::scharr(src, 0, 1, depth, border));
             cv::Laplacian(input, expected, depth, 3, 1, 0, border);

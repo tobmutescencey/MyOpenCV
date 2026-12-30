@@ -1,5 +1,5 @@
 #include "detail.hpp"
-#ifdef __SSE2__
+#if defined(MYCV_SIMD) && defined(__SSE2__)
 #include <emmintrin.h>
 #endif
 #include <algorithm>
@@ -46,7 +46,6 @@ void getStructuringElement(int shape, Size ksize, Mat &k) {
 
     // MORPH_ELLIPSE：OpenCV 的整数近似，每行填中间一段 [c-dx, c+dx]
     // create 的内存未初始化，四周靠 memset 清零
-    // AI写的。。。我不会。。。
     for (int r = 0; r < k.rows; ++r)
         std::memset(k.ptr(r), 0, k.cols);
 
@@ -114,7 +113,7 @@ template <bool Erode> void morphImpl(const Mat &src, Mat &dst, const Mat &kernel
         }
 
         for (int x = 0; x < W; ++x) {
-#ifdef __SSE2__
+#if defined(MYCV_SIMD) && defined(__SSE2__)
             // 一次处理 16 个灰度像素。左右边界与行尾继续走标量路径。
             if (cn == 1 && innerY && x >= ax && xInnerHi - x >= 16) {
                 auto v = _mm_set1_epi8(Erode ? -1 : 0);

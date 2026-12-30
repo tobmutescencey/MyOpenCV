@@ -36,6 +36,42 @@ static double centerX(const Mat &h, double x, double y) {
     return a[0] * x + a[1] * y + a[2];
 }
 
+static void testOutputReuse(const Mat &first, const Mat &next) {
+    VideoStabilizer reference, reuse;
+    Mat parent(first.rows, first.cols + 2, first.type, Scalar::all(77));
+    auto dst = parent.colRange(1, first.cols + 1);
+    auto blank = Mat::zeros(first.rows, first.cols, first.type);
+    for (const auto &frame : {first, next, first, blank, blank}) {
+        auto expected = reference.process(frame);
+        reuse.process(frame, dst);
+        CHECK(dst.data == parent.data + elemSize(first.type));
+        CHECK(norm(expected, dst, NORM_INF) == 0);
+        CHECK(reference.correction().empty() == reuse.correction().empty());
+    }
+    for (int y = 0; y < first.rows; ++y)
+        for (size_t i = 0; i < elemSize(first.type); ++i) {
+            CHECK(parent.ptr(y)[i] == 77);
+            CHECK(parent.ptr(y)[parent.step - 1 - i] == 77);
+        }
+
+    // 原地写回与偏移交叠均不能污染下一帧的历史。
+    reference.reset();
+    reuse.reset();
+    auto inPlace = first.clone();
+    reuse.process(inPlace, inPlace);
+    CHECK(norm(inPlace, reference.process(first), NORM_INF) == 0);
+    auto shifted = parent.colRange(0, first.cols);
+    next.copyTo(shifted);
+    reuse.process(shifted, dst);
+    CHECK(!reuse.correction().empty());
+    CHECK(norm(dst, reference.process(next), NORM_INF) == 0);
+    reuse.process(inPlace, inPlace);
+    CHECK(norm(inPlace, reference.process(first), NORM_INF) == 0);
+    auto small = Mat::zeros(5, 7, U8C1);
+    reuse.process(small, dst);
+    CHECK(dst.type == U8C1 && dst.rows == 5 && dst.cols == 7 && reuse.correction().empty());
+}
+
 int main() {
     testSimilarity();
     auto texture = gaussianBlur(makeRandomBGR(300, 460, 317), {5, 5}, 1.2);
@@ -44,6 +80,8 @@ int main() {
     auto transform = getRotationMatrix2D({159.5f, 119.5f}, 1.4, 1.01);
     transform.at<double>(0, 2) += 3;
     auto next = warpAffine(first, transform, {320, 240}, INTER_LINEAR, BORDER_REFLECT_101);
+    testOutputReuse(first, next);
+    testOutputReuse(cvtColor(first, COLOR_BGR2GRAY), cvtColor(next, COLOR_BGR2GRAY));
     auto motion = estimateGlobalMotion(first, next);
     CHECK(!motion.empty());
     if (!motion.empty()) CHECK(norm(motion, transform, NORM_INF) < .25);
@@ -113,6 +151,21 @@ int main() {
         std::printf("Pan 25 px -> %.3f px\n", pan);
         CHECK(std::abs(pan - 21) < .4);
     }
+    // 调用者可改写灰度输入。复制防抖器后，两条轨迹仍须独立。
+    VideoStabilizer original, reference;
+    Mat gray = cvtColor(first, COLOR_BGR2GRAY);
+    original.process(gray);
+    reference.process(gray);
+    gray.setTo(0);
+    original.process(view(1));
+    reference.process(view(1));
+    auto branch = original;
+    branch.process(view(-3));
+    branch.process(view(-2));
+    auto actual = original.process(view(2));
+    auto expected = reference.process(view(2));
+    CHECK(!original.correction().empty());
+    CHECK(norm(actual, expected, NORM_INF) == 0);
     Mat blank = Mat::zeros(240, 320, U8C1);
     auto reset = stabilizer.process(blank);
     CHECK(stabilizer.correction().empty() && norm(reset, NORM_INF) == 0);

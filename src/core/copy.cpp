@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include "depth.hpp"
 #include <algorithm>
 #include <cstring>
@@ -12,7 +13,7 @@ Mat checkedMask(const Mat &src, const Mat &mask, const Mat &dst) {
     MYCV_ASSERT(mask.rows == src.rows && mask.cols == src.cols);
     MYCV_ASSERT(depthOf(mask.type) == DEPTH_8U);
     MYCV_ASSERT(channels(mask.type) == 1 || channels(mask.type) == channels(src.type));
-    return mask.owner == dst.owner ? mask.clone() : mask;
+    return detail::readable(mask, dst);
 }
 } // namespace
 
@@ -47,7 +48,7 @@ void Mat::copyTo(Mat &dst, const Mat &mask) const {
     if (empty()) return dst.release();
     const Mat m = checkedMask(*this, mask, dst);
     if (this == &dst) return;
-    if (owner == dst.owner) return clone().copyTo(dst, m);
+    if (detail::overlaps(*this, dst)) return clone().copyTo(dst, m);
     const bool reuse = dst.data && dst.rows == rows && dst.cols == cols && dst.type == type;
     dst.create(rows, cols, type);
     const size_t bytes = size_t(cols) * elemSize(type);

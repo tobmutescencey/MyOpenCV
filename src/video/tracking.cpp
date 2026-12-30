@@ -1,3 +1,8 @@
+#include "../core/overlap.hpp"
+#include "../core/workspace.hpp"
+#include "../imgproc/gray.hpp"
+#include "../imgproc/row_pipeline.hpp"
+#include "flow_internal.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -45,11 +50,11 @@ struct Pixel {
 
 struct Tracker {
     int w, h;
-    std::vector<float> buffer;
-    std::vector<Pixel> pixels;
+    std::pmr::vector<float> buffer;
+    std::pmr::vector<Pixel> pixels;
 
-    explicit Tracker(Size size)
-        : w(size.width), h(size.height), buffer((w + 2) * (h + 2)), pixels(w * h) {}
+    Tracker(Size size, std::pmr::memory_resource *pool)
+        : w(size.width), h(size.height), buffer((w + 2) * (h + 2), pool), pixels(w * h, pool) {}
 
     bool track(const Mat &prev, const Mat &next, double x, double y, double &u, double &v,
                int iterations, double epsilon, double minEigenvalue, float &error) {
@@ -108,39 +113,64 @@ struct Tracker {
 };
 } // namespace
 
-void pyrDown(const Mat &input, Mat &dst) {
+template <bool Gray = false>
+static void reduceLevel(const Mat &input, Mat &dst, std::pmr::memory_resource *pool) {
     MYCV_ASSERT(!input.empty() && (input.type == U8C1 || input.type == U8C3));
-    Mat src = input.owner == dst.owner ? input.clone() : input;
-    int cn = channels(src.type);
-    dst.create(half(src.rows), half(src.cols), src.type);
+    Mat src = detail::readable(input, dst);
+    const int type = Gray ? U8C1 : src.type;
+    const int cn = channels(type);
+    dst.create(half(src.rows), half(src.cols), type);
+    std::pmr::vector<uint8_t> gray(Gray ? src.cols : 0, pool);
     // 横纵各用 [1,4,6,4,1]，总权重 256。环形缓存保留最近五行横向和。
     size_t width = size_t(dst.cols) * cn;
-    std::vector<int> rows(5 * width);
-    std::vector<int> indices(size_t(dst.cols) * 5);
+    std::pmr::vector<int> indices(size_t(dst.cols) * 5, pool);
     for (int x = 0; x < dst.cols; ++x)
         for (int j = 0; j < 5; ++j)
             indices[size_t(x) * 5 + j] =
                 borderInterpolate(2LL * x + j - 2, src.cols, BORDER_REFLECT_101);
-    for (int y = 0; y < dst.rows; ++y) {
-        for (int j = y ? 3 : 0; j < 5; ++j) {
-            int64_t index = 2LL * y + j;
-            auto s = src.ptr(borderInterpolate(index - 2, src.rows, BORDER_REFLECT_101));
-            auto row = rows.data() + (index % 5) * width;
-            for (int x = 0; x < dst.cols; ++x) {
-                auto at = indices.data() + size_t(x) * 5;
-                for (int k = 0; k < cn; ++k) {
-                    auto get = [&](int i) { return s[size_t(at[i]) * cn + k]; };
-                    *row++ = get(0) + 4 * get(1) + 6 * get(2) + 4 * get(3) + get(4);
-                }
+    auto horizontal = [&](const uint8_t *s, int *row, bool) {
+        if constexpr (Gray) {
+            // 保留逐像素灰度舍入，再做低通。横向和写入环形缓存后即可覆盖灰度行。
+            detail::grayRow(s, gray.data(), src.cols);
+            s = gray.data();
+        }
+        for (int x = 0; x < dst.cols; ++x) {
+            auto at = indices.data() + size_t(x) * 5;
+            for (int k = 0; k < cn; ++k) {
+                auto get = [&](int i) { return s[size_t(at[i]) * cn + k]; };
+                *row++ = get(0) + 4 * get(1) + 6 * get(2) + 4 * get(3) + get(4);
             }
         }
+    };
+    auto vertical = [&](int y, auto window) {
         const int *r[5];
         for (int j = 0; j < 5; ++j)
-            r[j] = rows.data() + ((2LL * y + j) % 5) * width;
+            r[j] = window(j);
         auto out = dst.ptr(y);
         for (size_t i = 0; i < width; ++i)
             out[i] = (r[0][i] + 4 * r[1][i] + 6 * r[2][i] + 4 * r[3][i] + r[4][i] + 128) >> 8;
-    }
+    };
+    detail::streamRows<int>(src, width, 5, 2, 2, BORDER_REFLECT_101, pool, horizontal, vertical);
+}
+
+void pyrDownGray(const Mat &bgr, Mat &dst, Workspace &workspace) {
+    MYCV_ASSERT(bgr.type == U8C3);
+    reduceLevel<true>(bgr, dst, WorkspaceAccess::get(workspace));
+}
+
+void pyrDownGray(const Mat &bgr, Mat &dst) {
+    Workspace workspace;
+    pyrDownGray(bgr, dst, workspace);
+}
+
+Mat pyrDownGray(const Mat &bgr) {
+    Mat dst;
+    pyrDownGray(bgr, dst);
+    return dst;
+}
+
+void pyrDown(const Mat &input, Mat &dst) {
+    reduceLevel(input, dst, std::pmr::new_delete_resource());
 }
 
 Mat pyrDown(const Mat &src) {
@@ -152,28 +182,64 @@ Mat pyrDown(const Mat &src) {
 std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window, int maxLevel) {
     checkPyramid(gray, window, maxLevel);
     std::vector<Mat> levels{gray};
-    while (int(levels.size()) <= maxLevel && half(levels.back().cols) > window.width &&
-           half(levels.back().rows) > window.height)
-        levels.push_back(pyrDown(levels.back()));
+    Workspace workspace;
+    detail::downsample(levels, workspace, window, maxLevel);
     return levels;
+}
+
+void detail::downsample(Pyramid &levels, Workspace &workspace, Size window, int maxLevel) {
+    int n = 1;
+    while (n <= maxLevel && half(levels[n - 1].cols) > window.width &&
+           half(levels[n - 1].rows) > window.height) {
+        if (n == int(levels.size())) levels.emplace_back();
+        // 防抖器按值复制后，两路视频不得互相覆盖。
+        if (levels[n].owner.use_count() > 1) levels[n].release();
+        reduceLevel(levels[n - 1], levels[n], WorkspaceAccess::get(workspace));
+        ++n;
+    }
+    levels.resize(n);
 }
 
 void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
                           std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
                           std::vector<float> &error, Size window, int maxLevel, int maxIterations,
                           double epsilon, double minEigenvalue) {
+    Workspace workspace;
+    calcOpticalFlowPyrLK(prev, next, prevPoints, nextPoints, status, error, workspace, window,
+                         maxLevel, maxIterations, epsilon, minEigenvalue);
+}
+
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Workspace &workspace, Size window,
+                          int maxLevel, int maxIterations, double epsilon, double minEigenvalue) {
     checkPyramid(prev, window, maxLevel);
     MYCV_ASSERT(next.type == U8C1 && next.rows == prev.rows && next.cols == prev.cols &&
                 !next.empty());
     MYCV_ASSERT(maxIterations > 0 && std::isfinite(epsilon) && epsilon >= 0);
     MYCV_ASSERT(std::isfinite(minEigenvalue) && minEigenvalue >= 0);
+    if (prevPoints.empty()) {
+        nextPoints.clear();
+        status.clear();
+        error.clear();
+        return;
+    }
+    detail::Pyramid a{prev}, b{next};
+    detail::downsample(a, workspace, window, maxLevel);
+    detail::downsample(b, workspace, window, maxLevel);
+    detail::trackLevels(workspace, a, b, prevPoints, nextPoints, status, error, window,
+                        maxIterations, epsilon, minEigenvalue);
+}
+
+void detail::trackLevels(Workspace &workspace, const Pyramid &a, const Pyramid &b,
+                         const std::vector<Point2f> &prevPoints, std::vector<Point2f> &nextPoints,
+                         std::vector<uint8_t> &status, std::vector<float> &error, Size window,
+                         int maxIterations, double epsilon, double minEigenvalue) {
+    const Mat &prev = a.front();
     nextPoints = prevPoints;
     status.assign(prevPoints.size(), 0);
     error.assign(prevPoints.size(), std::numeric_limits<float>::infinity());
-    if (prevPoints.empty()) return;
-    auto a = buildOpticalFlowPyramid(prev, window, maxLevel);
-    auto b = buildOpticalFlowPyramid(next, window, maxLevel);
-    Tracker tracker(window);
+    Tracker tracker(window, WorkspaceAccess::get(workspace));
     for (size_t i = 0; i < prevPoints.size(); ++i) {
         auto p = prevPoints[i];
         if (!inside(prev, p.x, p.y)) continue;

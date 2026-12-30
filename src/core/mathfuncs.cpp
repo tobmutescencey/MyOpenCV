@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/core/mathfuncs.hpp>
@@ -18,7 +19,7 @@ template <class Op> void transform(const Mat &input, Mat &dst, Op op) {
     const int depth = depthOf(input.type);
     MYCV_ASSERT(!input.empty() && (depth == DEPTH_32F || depth == DEPTH_64F));
     // 同一对象可以逐标量覆盖。不同视图共享存储时，先保存尚未读取的输入。
-    const Mat src = input.owner == dst.owner && &input != &dst ? input.clone() : input;
+    const Mat src = detail::overlaps(input, dst) && &input != &dst ? input.clone() : input;
     dst.create(src.rows, src.cols, src.type);
     if (depth == DEPTH_32F)
         transformRows<float>(src, dst, op);

@@ -75,9 +75,9 @@ double reduceNorm(const Mat &a, const Mat *b, int kind) {
             auto right = b ? b->ptr<T>(y) : nullptr;
             for (size_t i = 0; i < width; ++i) {
                 const double d = std::abs(double(left[i]) - (right ? double(right[i]) : 0.0));
-                if (kind == NORM_INF)
-                    result = std::max(result, d);
-                else if (kind == NORM_L1)
+                if (kind == NORM_INF) {
+                    if (std::isnan(d) || d > result) result = d;
+                } else if (kind == NORM_L1)
                     result += d;
                 else
                     result = std::hypot(result, d);

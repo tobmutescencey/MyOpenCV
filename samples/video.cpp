@@ -22,7 +22,7 @@ int main(int argc, char **argv) try {
         throw std::runtime_error("输出路径已存在，请指定新文件");
     if (exporting && source.fps() <= 0) throw std::runtime_error("缺少有效帧率，无法导出");
     if (!exporting) std::cout << "空格暂停或继续，A/D 前后跳转约一秒，Q/Esc 退出\n";
-    mycv::Mat frame;
+    mycv::Mat frame, stable;
     mycv::VideoWriter writer;
     mycv::VideoStabilizer stabilizer;
     using Clock = std::chrono::steady_clock;
@@ -33,7 +33,8 @@ int main(int argc, char **argv) try {
         if (exporting) {
             if (!writer.isOpened() && !writer.open(argv[2], source.fps(), {frame.cols, frame.rows}))
                 throw std::runtime_error("无法创建输出视频，请检查扩展名、编码器和尺寸");
-            if (!writer.write(argc == 4 ? stabilizer.process(frame) : frame))
+            if (argc == 4) stabilizer.process(frame, stable);
+            if (!writer.write(argc == 4 ? stable : frame))
                 throw std::runtime_error("视频帧编码失败");
             ++written;
             continue;

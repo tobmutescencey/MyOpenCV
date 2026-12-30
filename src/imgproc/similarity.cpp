@@ -1,3 +1,4 @@
+#include "../geometry/ransac.hpp"
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/geom.hpp>
@@ -59,8 +60,9 @@ bool consider(const Points &src, const Points &dst, const std::vector<int> &ids,
             trial.cost += error;
         }
     }
-    if (trial.ids.size() < 2 || trial.ids.size() < best.ids.size()) return false;
-    if (trial.ids.size() == best.ids.size() && trial.cost >= best.cost) return false;
+    if (!detail::betterConsensus(trial.ids.size(), trial.cost, best.ids.size(),
+                                 best.cost, 2))
+        return false;
     best = std::move(trial);
     return true;
 }
@@ -92,11 +94,9 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
         pair[1] = std::uniform_int_distribution<int>(0, n - 2)(rng);
         if (pair[1] >= pair[0]) ++pair[1];
         if (!consider(src, dst, pair, limit, best)) continue;
-        double count = best.ids.size();
-        if (count == n) break;
-        double probability = count / n * ((count - 1) / (n - 1));
-        double needed = std::ceil(std::log1p(-confidence) / std::log1p(-probability));
-        if (needed < maxIters) maxIters = int(needed);
+        if (best.ids.size() == src.size()) break;
+        maxIters = detail::iterationLimit(n, int(best.ids.size()), 2, confidence,
+                                           maxIters);
     }
     if (best.ids.empty()) return {};
     for (int i = 0; i < 5; ++i) {

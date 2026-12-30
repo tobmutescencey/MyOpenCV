@@ -1,4 +1,5 @@
 #pragma once
+#include <mycv/core/workspace.hpp>
 #include <mycv/core/mat.hpp>
 #include <vector>
 
@@ -6,6 +7,12 @@ namespace mycv {
 // 5×5 二项式低通后取偶数行列，宽高向上取半。支持 U8C1 和 U8C3。
 Mat pyrDown(const Mat &src);
 void pyrDown(const Mat &src, Mat &dst);
+
+// U8C3 BGR 输入，逐像素等价于 pyrDown(cvtColor(bgr, COLOR_BGR2GRAY))。
+// 灰度中间结果只保留一行。支持原地调用及跨帧工作空间复用。
+Mat pyrDownGray(const Mat &bgr);
+void pyrDownGray(const Mat &bgr, Mat &dst);
+void pyrDownGray(const Mat &bgr, Mat &dst, Workspace &workspace);
 
 // 第 0 层共享原图，下一层不大于窗口时停止。maxLevel 为最高层下标。
 std::vector<Mat> buildOpticalFlowPyramid(const Mat &gray, Size window = {21, 21}, int maxLevel = 3);
@@ -16,5 +23,10 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
                           std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
                           std::vector<float> &error, Size window = {21, 21}, int maxLevel = 3,
                           int maxIterations = 30, double epsilon = .01,
+                          double minEigenvalue = 1e-4);
+void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Point2f> &prevPoints,
+                          std::vector<Point2f> &nextPoints, std::vector<uint8_t> &status,
+                          std::vector<float> &error, Workspace &workspace, Size window = {21, 21},
+                          int maxLevel = 3, int maxIterations = 30, double epsilon = .01,
                           double minEigenvalue = 1e-4);
 } // namespace mycv

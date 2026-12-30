@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include <mycv/core/check.hpp>
 #include <mycv/core/linalg.hpp>
 
@@ -125,8 +126,8 @@ void gemm(const Mat &a, const Mat &b, double alpha, const Mat &c, double beta, M
     Mat addend;
     if (useAddend) addend = transposeC ? c.t() : c;
     // 矩阵乘法跨行读取。共享存储时先算完整结果，再写回原矩阵或 ROI。
-    const bool overlap = dst.owner == left.owner || dst.owner == right.owner ||
-                         (useAddend && dst.owner == addend.owner);
+    const bool overlap = detail::overlaps(dst, left) || detail::overlaps(dst, right) ||
+                         (useAddend && detail::overlaps(dst, addend));
     Mat temp;
     Mat &out = overlap ? temp : dst;
     out.create(rows, cols, left.type);

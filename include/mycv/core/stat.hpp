@@ -15,6 +15,7 @@ void minMaxLoc(const Mat &src, double *minVal, double *maxVal, Point *minLoc = n
                Point *maxLoc = nullptr);
 
 // 所有通道合并统计。INF 为最大绝对值，L1 为绝对值之和，L2 为平方和的平方根。
+// NORM_INF 遇到 NaN（含两输入相减产生的 NaN）时返回 NaN。
 // NORM_HAMMING 仅支持 U8C1，统计置位数，双输入时统计异或后的置位数。
 double norm(const Mat &src, int normType = NORM_L2);
 

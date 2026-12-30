@@ -1,3 +1,4 @@
+#include "overlap.hpp"
 #include "depth.hpp"
 #include <mycv/core/check.hpp>
 #include <mycv/core/mat.hpp>
@@ -6,7 +7,7 @@ namespace mycv {
 void Mat::convertTo(Mat &dst, int ddepth, double alpha, double beta) const {
     MYCV_ASSERT(!empty());
     if (ddepth == -1) ddepth = depthOf(type);
-    if (owner == dst.owner) return clone().convertTo(dst, ddepth, alpha, beta);
+    if (detail::overlaps(*this, dst)) return clone().convertTo(dst, ddepth, alpha, beta);
     const size_t width = size_t(cols) * channels(type);
     detail::dispatch(depthOf(type), [&](auto from) {
         detail::dispatch(ddepth, [&](auto to) {

@@ -1,3 +1,5 @@
+#include "../core/workspace.hpp"
+#include "flow_internal.hpp"
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/core/linalg.hpp>
@@ -37,18 +39,14 @@ Mat smooth(const Mat &last, const Mat &motion, Size size, double weight) {
     result.at<double>(1, 2) += weight * dy;
     return result;
 }
-} // namespace
 
-Mat estimateGlobalMotion(const Mat &previous, const Mat &current) {
-    MYCV_ASSERT(previous.cols == current.cols && previous.rows == current.rows);
-    auto a = grayscale(previous), b = grayscale(current);
-    auto points = goodFeaturesToTrack(a, 180, .01, 10);
-    if (points.size() < 8) return {};
+Mat fitMotion(Workspace &workspace, const detail::Pyramid &a, const detail::Pyramid &b,
+              const std::vector<Point2f> &points) {
     std::vector<Point2f> tracked, back, src, dst;
     std::vector<uint8_t> forward, reverse;
     std::vector<float> error, reverseError;
-    calcOpticalFlowPyrLK(a, b, points, tracked, forward, error);
-    calcOpticalFlowPyrLK(b, a, tracked, back, reverse, reverseError);
+    detail::trackLevels(workspace, a, b, points, tracked, forward, error);
+    detail::trackLevels(workspace, b, a, tracked, back, reverse, reverseError);
     for (size_t i = 0; i < points.size(); ++i) {
         if (!forward[i] || !reverse[i] || error[i] > 25 || reverseError[i] > 25) continue;
         if (std::hypot(points[i].x - back[i].x, points[i].y - back[i].y) > 1) continue;
@@ -66,28 +64,82 @@ Mat estimateGlobalMotion(const Mat &previous, const Mat &current) {
     return motion;
 }
 
+Mat estimate(Workspace &workspace, detail::Pyramid &a, detail::Pyramid &b) {
+    if (a.size() == 1) detail::downsample(a, workspace);
+    // 只降低选点分辨率。pyrDown 采样偶数坐标，奇数尺寸也使用精确的两倍映射。
+    const bool large = a.size() > 1 && a[0].cols >= 640 && a[0].rows >= 480;
+    bool currentReady = false;
+    // 低通可能抹掉细节。点数不足或拟合失败时，复用金字塔在原图重试一次。
+    for (int level = large ? 1 : 0; level >= 0; --level) {
+        auto points = goodFeaturesToTrack(a[level], 180, .01, level ? 5 : 10);
+        if (points.size() < 8) continue;
+        if (level) {
+            for (auto &p : points) {
+                p.x *= 2;
+                p.y *= 2;
+            }
+        }
+        if (!currentReady) {
+            detail::downsample(b, workspace);
+            currentReady = true;
+        }
+        auto motion = fitMotion(workspace, a, b, points);
+        if (!motion.empty()) return motion;
+    }
+    return {};
+}
+
+} // namespace
+
+Mat estimateGlobalMotion(const Mat &previous, const Mat &current) {
+    MYCV_ASSERT(previous.cols == current.cols && previous.rows == current.rows);
+    detail::Pyramid a{grayscale(previous)}, b{grayscale(current)};
+    Workspace workspace;
+    return estimate(workspace, a, b);
+}
+
 VideoStabilizer::VideoStabilizer(double smoothing) : smoothing_(smoothing) {
     MYCV_ASSERT(smoothing >= 0 && smoothing < 1);
 }
 
 void VideoStabilizer::reset() {
-    previous_.release();
+    workspace_.release();
+    previous_.clear();
+    scratch_.clear();
     correction_.release();
 }
 
 Mat VideoStabilizer::process(const Mat &frame) {
-    Mat gray = grayscale(frame);
+    Mat dst;
+    process(frame, dst);
+    return dst;
+}
+
+void VideoStabilizer::process(const Mat &frame, Mat &dst) {
+    MYCV_ASSERT(!frame.empty() && (frame.type == U8C1 || frame.type == U8C3));
+    if (!previous_.empty() && (previous_[0].rows != frame.rows || previous_[0].cols != frame.cols))
+        reset();
+    if (scratch_.empty()) scratch_.emplace_back();
+    Mat &gray = scratch_.front();
+    if (gray.owner.use_count() > 1) gray.release();
+    if (frame.type == U8C1)
+        frame.copyTo(gray);
+    else
+        cvtColor(frame, gray, COLOR_BGR2GRAY);
+
     Mat motion;
-    if (gray.rows == previous_.rows && gray.cols == previous_.cols)
-        motion = estimateGlobalMotion(previous_, gray);
-    previous_ = frame.type == U8C1 ? gray.clone() : gray;
+    if (!previous_.empty()) motion = estimate(workspace_, previous_, scratch_);
+    // 未到达建塔步骤时，旧的低分辨率层不能作为新帧的参考。
+    if (motion.empty()) scratch_.resize(1);
+    previous_.swap(scratch_);
     // 场景切换或跟踪中断时丢弃旧轨迹，避免沿用前一场景的坐标系。
     if (motion.empty()) {
         correction_.release();
-        return frame.clone();
+        frame.copyTo(dst);
+        return;
     }
     Size size{frame.cols, frame.rows};
     correction_ = smooth(correction_, motion, size, smoothing_);
-    return warpAffine(frame, correction_, size, INTER_LINEAR, BORDER_REFLECT_101);
+    warpAffine(frame, dst, correction_, size, INTER_LINEAR, BORDER_REFLECT_101);
 }
 } // namespace mycv

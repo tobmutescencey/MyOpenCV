@@ -19,6 +19,7 @@ add_library(mycv STATIC
   src/core/copy.cpp
   src/core/convert.cpp
   src/core/memory.cpp
+  src/core/workspace.cpp
   src/core/arithm.cpp
   src/core/channels.cpp
   src/core/stat.cpp
@@ -27,6 +28,9 @@ add_library(mycv STATIC
   src/core/linalg.cpp
 
   src/calib3d/camera.cpp
+  src/calib3d/pose.cpp
+  src/calib3d/pose_ransac.cpp
+  src/calib3d/calibration.cpp
   src/calib3d/chessboard.cpp
 
   src/features2d/brief.cpp
@@ -37,13 +41,16 @@ add_library(mycv STATIC
 
   # Imgproc
   src/imgproc/color.cpp
+  src/imgproc/row_kernels.cpp
   src/imgproc/geom.cpp
   src/imgproc/warp.cpp
   src/imgproc/homography.cpp
   src/imgproc/similarity.cpp
-  src/imgproc/stitch.cpp
+  src/stitching/stitch.cpp
   src/imgproc/thresh.cpp
   src/imgproc/filter.cpp
+  src/imgproc/smooth.cpp
+  src/imgproc/derivatives.cpp
   src/imgproc/morph.cpp
   src/imgproc/edge.cpp
   src/imgproc/corners.cpp
@@ -58,6 +65,11 @@ add_library(mycv STATIC
 )
 target_include_directories(mycv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(mycv PRIVATE -Wall -Wextra)
+
+option(MYCV_SIMD "Enable hand-written SIMD image kernels when supported" ON)
+if(MYCV_SIMD)
+  target_compile_definitions(mycv PRIVATE MYCV_SIMD)
+endif()
 
 # JPEG：系统有 libjpeg 就开，没有就只支持 PGM/PPM。
 find_package(JPEG QUIET)
@@ -126,4 +138,14 @@ target_link_libraries(sample_pose_ransac PRIVATE mycv)
 if(TARGET PkgConfig::FFMPEG)
   add_executable(sample_video EXCLUDE_FROM_ALL samples/video.cpp)
   target_link_libraries(sample_video PRIVATE mycv)
+endif()
+
+option(MYCV_MEMORY_STATS "Track Mat buffers and corner selection storage" OFF)
+if(MYCV_MEMORY_STATS)
+  target_compile_definitions(mycv PRIVATE MYCV_MEMORY_STATS)
+  if(BUILD_TESTING)
+    add_executable(test_memory_stats tests/test_memory_stats.cpp)
+    target_link_libraries(test_memory_stats PRIVATE mycv)
+    add_test(NAME test_memory_stats COMMAND test_memory_stats)
+  endif()
 endif()

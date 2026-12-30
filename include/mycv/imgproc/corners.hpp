@@ -15,6 +15,7 @@ void cornerMinEigenVal(const Mat &src, Mat &dst, int blockSize, int ksize = 3,
                        BorderType border = BORDER_REFLECT_101);
 
 // 按响应从高到低选取局部极大值。maxCorners 为 0 时不限数量，mask 非零处可选。
+// 只缓存三行响应。限制点数时按最小间距推算候选上限，同分时按行、列降序。
 std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int maxCorners, double qualityLevel,
                                          double minDistance, const Mat &mask = {},
                                          int blockSize = 3, bool useHarrisDetector = false,

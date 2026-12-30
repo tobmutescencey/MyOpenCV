@@ -16,6 +16,7 @@ void gemm(const Mat &a, const Mat &b, Mat &dst);
 // 以下接口接受单通道 32F/64F 实矩阵，内部使用 double。
 // LU 分解对方阵做行置换，得到下三角 L、上三角 U 和置换矩阵 P，满足 P*A = L*U。
 // lu、solve 和双参数 invert 遇到零主元时返回 false，原输出保持不变。
+// solve 与 invert 在解非有限或超出目标深度范围时也按求解失败处理。
 bool lu(const Mat &a, Mat &lower, Mat &upper, Mat &permutation);
 
 // 求方阵的行列式，等于 U 对角线元素的乘积乘以行置换符号。

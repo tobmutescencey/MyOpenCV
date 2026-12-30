@@ -1,3 +1,4 @@
+#include "../core/workspace.hpp"
 #include "detail.hpp"
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,7 @@ constexpr int ACC_SHIFT = COEF_BITS * 2; // 22
 // 规定半像素中心：(d+0.5)*scale-0.5
 // 预先算出缩放所需的映射表,
 // 一次性算好：每个输出位置对应源图哪两个像素、各占多少权重，从而避免在逐像素循环里反复做浮点运算。
-void buildTable(int dstN, int srcN, double scale, std::vector<int> &ofs, std::vector<uint16_t> &w) {
+void buildTable(int dstN, int srcN, double scale, std::pmr::vector<int> &ofs, std::pmr::vector<uint16_t> &w) {
     ofs.resize(dstN);
     w.resize(static_cast<size_t>(dstN) * 2);
 
@@ -59,6 +60,12 @@ Mat resize(const Mat &src, Size dstSize, int interpolation) {
 }
 
 void resize(const Mat &input, Mat &dst, Size dstSize, int interpolation) {
+    Workspace workspace;
+    resize(input, dst, dstSize, workspace, interpolation);
+}
+
+void resize(const Mat &input, Mat &dst, Size dstSize, Workspace &workspace, int interpolation) {
+    auto pool = WorkspaceAccess::get(workspace);
     const Mat src = detail::readable(input, dst);
 
     if (interpolation != INTER_LINEAR) {
@@ -99,8 +106,8 @@ void resize(const Mat &input, Mat &dst, Size dstSize, int interpolation) {
     const double scaleX = static_cast<double>(src.cols) / dn;
     const double scaleY = static_cast<double>(src.rows) / dm;
 
-    std::vector<int> xofs, yofs;
-    std::vector<uint16_t> xw, yw;
+    std::pmr::vector<int> xofs(pool), yofs(pool);
+    std::pmr::vector<uint16_t> xw(pool), yw(pool);
     buildTable(dn, src.cols, scaleX, xofs, xw);
     buildTable(dm, src.rows, scaleY, yofs, yw);
 

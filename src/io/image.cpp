@@ -127,6 +127,7 @@ void writePnm(const std::string &path, const Mat &m) {
             }
         }
     }
+    out.close();
     if (!out) throw std::runtime_error("imwrite: 写入失败 " + path);
 }
 
@@ -266,6 +267,8 @@ void writeJpeg(const std::string &path, const Mat &m, int quality) {
         &cinfo, jpeg_destroy_compress);
     std::vector<uint8_t> row;
     encodeJpeg(path, fp, cinfo, jerr, row, m, quality);
+    if (std::fclose(file.release()) != 0)
+        throw std::runtime_error("imwrite: JPEG 写入失败 " + path);
 }
 
 #endif // MYCV_HAVE_JPEG

@@ -81,6 +81,9 @@ bool solve(const Mat &a, const Mat &b, Mat &x) {
     const auto f = factor(a);
     if (!f.sign) return false;
     Mat rhs = b.convertTo(DEPTH_64F);
+    // 在临时解中检查目标深度的范围，失败时保留调用者的输出。
+    const double limit = a.type == F32C1 ? std::numeric_limits<float>::max()
+                                         : std::numeric_limits<double>::max();
     Mat solution(b.rows, b.cols, F64C1);
     for (int j = 0; j < b.cols; ++j) {
         // 前代 L*y=P*b，再在同一列回代 U*x=y。
@@ -94,7 +97,9 @@ bool solve(const Mat &a, const Mat &b, Mat &x) {
             double value = solution.at<double>(i, j);
             for (int k = i + 1; k < a.rows; ++k)
                 value -= f.packed.at<double>(i, k) * solution.at<double>(k, j);
-            solution.at<double>(i, j) = value / f.packed.at<double>(i, i);
+            value /= f.packed.at<double>(i, i);
+            if (!std::isfinite(value) || std::abs(value) > limit) return false;
+            solution.at<double>(i, j) = value;
         }
     }
     solution.convertTo(x, a.type);

@@ -1,9 +1,17 @@
 #include "detail.hpp"
+#ifdef MYCV_MEMORY_STATS
+#include "../core/memory_stats.hpp"
+#endif
+#include <algorithm>
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/corners.hpp>
 
 namespace mycv {
+#ifdef MYCV_MEMORY_STATS
+static thread_local detail::CornerStats lastCorners;
+detail::CornerStats detail::cornerStats() { return lastCorners; }
+#endif
 namespace {
 struct Tensor {
     int64_t xx = 0, xy = 0, yy = 0;
@@ -15,14 +23,81 @@ struct Tensor {
     }
 };
 
+template <class T> bool peak(const T *const rows[3], int x, bool strict) {
+    T score = rows[1][x];
+    for (int j = -1; j <= 1; ++j) {
+        auto row = rows[j + 1];
+        for (int i = -1; i <= 1; ++i) {
+            if (!i && !j) continue;
+            if (strict ? row[x + i] >= score : row[x + i] > score) return false;
+        }
+    }
+    return true;
+}
+
+struct Candidate {
+    int x, y;
+    float score;
+};
+
+bool stronger(Candidate a, Candidate b) {
+    if (a.score != b.score) return a.score > b.score;
+    return a.y != b.y ? a.y > b.y : a.x > b.x;
+}
+
+// 一个入选点连同被它排除的点，都在边长 2*cell-1 的整数方框内。
+// 若前 K 名只选了 limit-1 点，则 K ≤ (limit-1) * side²。多取一名就能保证够选。
+size_t candidateBound(int limit, int cell, size_t maximum) {
+    if (!limit) return maximum;
+    const size_t side = 2 * size_t(cell) - 1;
+    if (size_t(limit - 1) > (maximum - 1) / side / side) return maximum;
+    return size_t(limit - 1) * side * side + 1;
+}
+
+struct PeakCollector {
+    const Mat &mask;
+    double quality;
+    std::vector<Candidate> &candidates;
+    size_t keep;
+    float best = 0;
+
+    void collect(const Mat &scores, int y) {
+        auto bottom = scores.ptr<float>(y % 3);
+        auto valid = mask.empty() ? nullptr : mask.ptr(y);
+        for (int x = 0; x < scores.cols; ++x)
+            if (!valid || valid[x]) best = std::max(best, bottom[x]);
+
+        if (y < 2 || best <= 0) return;
+        const float *rows[] = {scores.ptr<float>((y - 2) % 3), scores.ptr<float>((y - 1) % 3),
+                               bottom};
+        auto allowed = mask.empty() ? nullptr : mask.ptr(y - 1);
+        // 当前阈值只会升高。掩码限制候选中心，不屏蔽参与非极大值抑制的邻点。
+        const double threshold = quality * best;
+        for (int x = 1; x < scores.cols - 1; ++x) {
+            if (!(rows[1][x] > threshold) || (allowed && !allowed[x]) || !peak(rows, x, false))
+                continue;
+            candidates.push_back({x, y - 1, rows[1][x]});
+            // 若最终阈值淘汰了保留点，较弱的点也一定被淘汰。
+            if (candidates.size() == 2 * keep) {
+                // 从后向前分区，同分时新加入的点优先。最强的 keep 个留在末尾。
+                auto first = candidates.rbegin();
+                std::nth_element(first, first + keep, candidates.rend(), stronger);
+                candidates.erase(candidates.begin(), candidates.begin() + keep);
+            }
+        }
+    }
+};
+
+// 响应图接口保留所有行。只做选点时循环写三行，每写好一行就检查上一行。
 void response(const Mat &input, Mat &dst, int block, int ksize, BorderType border, bool harris,
-              double k) {
+              double k, PeakCollector *peaks = nullptr) {
     MYCV_ASSERT(!input.empty() && input.type == U8C1);
     MYCV_ASSERT(block > 0 && block <= 255 && ksize == 3 && std::isfinite(k));
     MYCV_ASSERT(border == BORDER_REFLECT_101 || border == BORDER_REPLICATE);
     Mat src = detail::readable(input, dst);
     const int w = src.cols, h = src.rows, radius = block / 2;
-    dst.create(h, w, F32C1);
+    if (peaks && (w < 3 || h < 3)) return; // 没有能容纳 3×3 邻域的中心
+    dst.create(peaks ? 3 : h, w, F32C1);
     std::vector<int16_t> dx(w), dy(w);
     std::vector<Tensor> columns(w);
     // 先维护每列的垂直窗口，再沿行滑动。用整数累加避免平坦区出现浮点残差。
@@ -45,7 +120,7 @@ void response(const Mat &input, Mat &dst, int block, int ksize, BorderType borde
         Tensor sum;
         for (int i = 0; i < block; ++i)
             sum.add(columns[borderInterpolate(i - radius, w, border)], 1);
-        auto out = dst.ptr<float>(y);
+        auto out = dst.ptr<float>(peaks ? y % 3 : y);
         for (int x = 0; x < w; ++x) {
             if (x) {
                 int64_t left = int64_t(x) - 1 - radius;
@@ -57,19 +132,8 @@ void response(const Mat &input, Mat &dst, int block, int ksize, BorderType borde
             out[x] = harris ? a * c - b * b - k * trace * trace
                             : 0.5 * (trace - std::sqrt((a - c) * (a - c) + 4 * b * b));
         }
+        if (peaks) peaks->collect(dst, y);
     }
-}
-
-template <class T> bool peak(const Mat &scores, int x, int y, bool strict) {
-    T score = scores.ptr<T>(y)[x];
-    for (int j = -1; j <= 1; ++j) {
-        auto row = scores.ptr<T>(y + j);
-        for (int i = -1; i <= 1; ++i) {
-            if (!i && !j) continue;
-            if (strict ? row[x + i] >= score : row[x + i] > score) return false;
-        }
-    }
-    return true;
 }
 } // namespace
 
@@ -99,34 +163,30 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     MYCV_ASSERT(distance >= 0 && std::isfinite(distance));
     MYCV_ASSERT(mask.empty() ||
                 (mask.type == U8C1 && mask.rows == src.rows && mask.cols == src.cols));
-    Mat scores;
-    response(src, scores, block, 3, BORDER_REFLECT_101, harris, k);
-    float best = 0;
-    for (int y = 0; y < src.rows; ++y) {
-        auto row = scores.ptr<float>(y);
-        auto valid = mask.empty() ? nullptr : mask.ptr(y);
-        for (int x = 0; x < src.cols; ++x)
-            if (!valid || valid[x]) best = std::max(best, row[x]);
-    }
-    if (best <= 0) return {};
-    struct Candidate {
-        int x, y;
-        float score;
-    };
+    const int extent = std::max({1, src.rows, src.cols});
+    int cell = int(std::clamp(std::ceil(distance), 1.0, double(extent)));
     std::vector<Candidate> candidates;
-    for (int y = 1; y < src.rows - 1; ++y) {
-        auto row = scores.ptr<float>(y);
-        for (int x = 1; x < src.cols - 1; ++x)
-            if (row[x] > quality * best && (mask.empty() || mask.ptr(y)[x]) &&
-                peak<float>(scores, x, y, false))
-                candidates.push_back({x, y, row[x]});
-    }
-    std::sort(candidates.begin(), candidates.end(), [](Candidate a, Candidate b) {
-        if (a.score != b.score) return a.score > b.score;
-        return a.y != b.y ? a.y > b.y : a.x > b.x;
-    });
-    // 网格边长不小于最小间距，检查相邻九格即可。
-    int cell = int(std::clamp(std::ceil(distance), 1.0, double(std::max(src.rows, src.cols))));
+    const size_t keep = candidateBound(limit, cell, candidates.max_size());
+    PeakCollector peaks{mask, quality, candidates, keep};
+    Mat scores;
+    response(src, scores, block, 3, BORDER_REFLECT_101, harris, k, &peaks);
+    scores.release();
+#ifdef MYCV_MEMORY_STATS
+    lastCorners = {candidates.capacity() * sizeof(Candidate), 0};
+#endif
+    // 最强响应可能在最后一行。入堆前按整图阈值再筛一次。
+    const double threshold = quality * peaks.best;
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [&](Candidate p) { return p.score <= threshold; }),
+                     candidates.end());
+    if (candidates.empty()) return {};
+    // 只按需弹出当前最强点，达到数量上限后无需对剩余候选排序。
+    auto weaker = [](Candidate a, Candidate b) { return stronger(b, a); };
+    std::make_heap(candidates.begin(), candidates.end(), weaker);
+    // 每轴至多 ceil(sqrt(输出数上限)) 格。放大格子后仍只需检查相邻九格。
+    size_t count = limit ? std::min(size_t(limit), candidates.size()) : candidates.size();
+    int axis = int(std::ceil(std::sqrt(double(count))));
+    cell = std::max(cell, 1 + (extent - 1) / axis);
     int cols = 1 + (src.cols - 1) / cell, rows = 1 + (src.rows - 1) / cell;
     std::vector<std::vector<Point>> grid;
     if (distance > 1) grid.resize(size_t(rows) * cols);
@@ -143,11 +203,18 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
         return true;
     };
     std::vector<Point2f> result;
-    for (auto p : candidates) {
+    while (!candidates.empty()) {
+        std::pop_heap(candidates.begin(), candidates.end(), weaker);
+        auto p = candidates.back();
+        candidates.pop_back();
         if (!accept(p)) continue;
         result.push_back({float(p.x), float(p.y)});
         if (limit && result.size() == size_t(limit)) break;
     }
+#ifdef MYCV_MEMORY_STATS
+    lastCorners.gridBytes = grid.capacity() * sizeof(grid[0]);
+    for (const auto &bucket : grid) lastCorners.gridBytes += bucket.capacity() * sizeof(Point);
+#endif
     return result;
 }
 
@@ -191,10 +258,12 @@ std::vector<Point2f> fast(const Mat &src, int threshold, bool suppress) {
         }
     }
     if (suppress)
-        for (int y = 3; y < src.rows - 3; ++y)
+        for (int y = 3; y < src.rows - 3; ++y) {
+            const uint8_t *rows[] = {scores.ptr(y - 1), scores.ptr(y), scores.ptr(y + 1)};
             for (int x = 3; x < src.cols - 3; ++x)
-                if (scores.ptr(y)[x] && peak<uint8_t>(scores, x, y, true))
+                if (rows[1][x] && peak(rows, x, true))
                     result.push_back({float(x), float(y)});
+        }
     return result;
 }
 } // namespace mycv

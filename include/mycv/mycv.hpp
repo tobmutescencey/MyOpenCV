@@ -1,4 +1,5 @@
 #pragma once
+#include <mycv/core/workspace.hpp>
 
 #include <mycv/core/arithm.hpp>
 #include <mycv/core/channels.hpp>
@@ -18,7 +19,7 @@
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
 #include <mycv/imgproc/morph.hpp>
-#include <mycv/imgproc/stitch.hpp>
+#include <mycv/stitching/stitch.hpp>
 #include <mycv/imgproc/thresh.hpp>
 
 #include <mycv/io/image.hpp>
