@@ -16,6 +16,8 @@
 | 角点检测 | 三行响应缓存、有点数限制时分批筛选候选和缩小网格 | [候选存储上限](benchmarks/README.md#角点候选与间距网格) |
 | 计算后端 | 标量、编译器向量化和运行时 AVX2 分派 | [行内核](benchmarks/README.md#标量与-simd-行内核)、[Sobel](benchmarks/README.md#单方向-sobel)、[中值滤波](benchmarks/README.md#中值滤波) |
 
+[专项内存审计](benchmarks/memory.md)已在桌面端测量 24 个场景和三种分辨率。优先评估 Canny 连通栈和 ORB 的整图响应，再细分防抖中小块内存的申请来源。
+
 ### 尚待验证
 
 - 在目标设备上确定内存与延迟预算，分开测量输入输出、跨帧状态、临时内存与编解码器开销。Mat 统计只覆盖像素缓冲区。

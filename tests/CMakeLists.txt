@@ -85,3 +85,9 @@ endif()
 
 mycv_test(audit_probes audit.cpp)
 mycv_test(test_workspace test_workspace.cpp)
+
+# 仅此独立程序替换全局 new/delete。按需构建，不影响库、应用和计时基准。
+if(MYCV_MEMORY_STATS)
+  add_executable(bench_memory EXCLUDE_FROM_ALL bench_memory.cpp)
+  target_link_libraries(bench_memory PRIVATE mycv)
+endif()

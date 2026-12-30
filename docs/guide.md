@@ -677,6 +677,8 @@ ctest --test-dir build/stats -R test_memory_stats -V
 
 [统计测试](../tests/test_memory_stats.cpp)检查 ROI 生命周期与输出复用，并报告防抖预热后的分配次数、存活字节和峰值。随后逐帧重置峰值，分列输入、跨帧状态、输出与工作空间。Mat 计数只含 makeBuffer 请求的像素字节，不含临时向量、控制块、分配器开销和外部库。测试末尾单独报告角点候选和网格的向量容量。
 
+启用 `MYCV_MEMORY_STATS` 后，可额外构建 `bench_memory`，测量 Mat、容器和工作空间共同占用的 C++ 动态内存。该程序只在自身进程中替换分配函数，无需 OpenCV。详见[内存报告和复跑命令](benchmarks/memory.md)。
+
 性能基准需要 OpenCV，单独运行。
 
 ```bash

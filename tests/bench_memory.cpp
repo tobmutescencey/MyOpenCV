@@ -1,0 +1,190 @@
+// 单线程内存基准。用同一计数器观察 Mat、容器和工作空间在同一时刻的存活量。
+#include "../src/core/memory_stats.hpp"
+#include "test_utils.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <limits>
+#include <memory>
+#include <mycv/mycv.hpp>
+#include <new>
+
+namespace {
+// 不在分配回调里创建容器。块头保留原地址和请求长度，统计不含块头和对齐填充。
+struct Header {
+    void *base;
+    size_t bytes;
+};
+std::atomic<size_t> live{0}, peak{0}, calls{0}, requested{0};
+
+void *allocate(size_t n, size_t alignment) {
+    alignment = std::max(alignment, alignof(Header));
+    if (n > std::numeric_limits<size_t>::max() - sizeof(Header) - alignment) throw std::bad_alloc();
+    size_t space = n + alignment;
+    void *base = std::malloc(sizeof(Header) + space);
+    if (!base) throw std::bad_alloc();
+    void *ptr = static_cast<char *>(base) + sizeof(Header);
+    std::align(alignment, std::max(n, size_t{1}), ptr, space);
+    new (static_cast<char *>(ptr) - sizeof(Header)) Header{base, n};
+    ++calls;
+    requested += n;
+    size_t current = (live += n);
+    size_t old = peak.load();
+    while (old < current && !peak.compare_exchange_weak(old, current)) {
+    }
+    return ptr;
+}
+
+void release(void *ptr) noexcept {
+    if (!ptr) return;
+    auto h = reinterpret_cast<Header *>(static_cast<char *>(ptr) - sizeof(Header));
+    live -= h->bytes;
+    std::free(h->base);
+}
+} // namespace
+
+void *operator new(size_t n) { return allocate(n, __STDCPP_DEFAULT_NEW_ALIGNMENT__); }
+void *operator new(size_t n, std::align_val_t a) { return allocate(n, size_t(a)); }
+void *operator new[](size_t n) { return ::operator new(n); }
+void *operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
+void operator delete[](void *p) noexcept { release(p); }
+void operator delete[](void *p, size_t) noexcept { release(p); }
+void operator delete[](void *p, std::align_val_t) noexcept { release(p); }
+void operator delete[](void *p, size_t, std::align_val_t) noexcept { release(p); }
+void operator delete(void *p) noexcept { release(p); }
+void operator delete(void *p, size_t) noexcept { release(p); }
+void operator delete(void *p, std::align_val_t) noexcept { release(p); }
+void operator delete(void *p, size_t, std::align_val_t) noexcept { release(p); }
+
+namespace {
+using namespace mycv;
+
+// 每个场景只保留它自己的输入、输出和状态。Mat 计数是总计的子集。
+size_t baseline;
+template <class F> void measure(const char *name, const Mat &src, F run) {
+    const size_t start = live.load();
+    auto before = detail::bufferStats();
+    detail::resetBufferPeak();
+    peak = start;
+    calls = requested = 0;
+    run();
+    auto after = detail::bufferStats();
+    const size_t end = live.load(), high = peak.load();
+    CHECK(high >= start && high >= end);
+    CHECK(high - baseline >= after.peakBytes);
+    CHECK(calls >= after.allocations - before.allocations);
+    std::printf("%s,%dx%d,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu\n", name, src.cols, src.rows,
+                start - baseline, high - baseline, end - baseline, high - start, calls.load(),
+                requested.load(), before.liveBytes, after.peakBytes,
+                after.allocations - before.allocations);
+}
+
+void images(int w, int h) {
+    auto gray = cvtColor(makeRandomBGR(h, w, 317), COLOR_BGR2GRAY);
+    {
+        Mat dst(h, w, U8C1);
+        measure("sobel", gray, [&] { sobel(gray, dst, 1, 0); });
+        measure("median5", gray, [&] { medianBlur(gray, dst, 5); });
+        measure("gaussian5", gray, [&] { gaussianBlur(gray, dst, {5, 5}, 1.2); });
+        measure("canny_noise", gray, [&] { canny(gray, dst, 50, 150); });
+        Workspace work;
+        measure("blur5_cold", gray, [&] { blur(gray, dst, {5, 5}, work); });
+        CHECK(requested >= work.reservedBytes() && work.reservedBytes() > 0);
+        measure("blur5_warm", gray, [&] { blur(gray, dst, {5, 5}, work); });
+        CHECK(calls == 0);
+        measure("blur5_inplace", dst, [&] { blur(dst, dst, {5, 5}, work); });
+    }
+    measure("fast", gray, [&] { CHECK(!fast(gray, 20).empty()); });
+    measure("orb", gray, [&] { CHECK(!orb(gray).points.empty()); });
+    measure("corners180", gray,
+            [&] { CHECK(goodFeaturesToTrack(gray, 180, .01, 10).size() == 180); });
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            gray.ptr(y)[x] = ((x / 2 + y / 2) % 2) * 255;
+    measure("dense180", gray,
+            [&] { CHECK(goodFeaturesToTrack(gray, 180, .01, 10).size() == 180); });
+    gray.setTo(0);
+    Mat dst(h, w, U8C1);
+    measure("canny_blank", gray, [&] { canny(gray, dst, 50, 150); });
+}
+
+void reduction(int w, int h) {
+    auto src = makeRandomBGR(h, w, 317);
+    Mat out(h / 2, w / 2, U8C1);
+    measure("gray_then_down", src, [&] { pyrDown(cvtColor(src, COLOR_BGR2GRAY), out); });
+    Workspace work;
+    measure("fused_cold", src, [&] { pyrDownGray(src, out, work); });
+    CHECK(requested >= work.reservedBytes() && work.reservedBytes() > 0);
+    measure("fused_warm", src, [&] { pyrDownGray(src, out, work); });
+    CHECK(calls == 0);
+    CHECK(norm(out, pyrDown(cvtColor(src, COLOR_BGR2GRAY)), NORM_INF) == 0);
+}
+
+void flow(int w, int h) {
+    auto gray = cvtColor(makeRandomBGR(h, w + 3, 317), COLOR_BGR2GRAY);
+    auto src = gaussianBlur(gray, {5, 5}, 1.2);
+    gray.release();
+    auto a = src.colRange(0, w), b = src.colRange(3, w + 3);
+    auto points = goodFeaturesToTrack(a, 180, .01, 10);
+    CHECK(points.size() == 180);
+    std::vector<Point2f> next;
+    std::vector<uint8_t> status;
+    std::vector<float> errors;
+    Workspace work;
+    auto track = [&] { calcOpticalFlowPyrLK(a, b, points, next, status, errors, work); };
+    measure("lk_cold", a, track);
+    measure("lk_warm", a, track);
+    CHECK(std::count(status.begin(), status.end(), 1) > 90);
+}
+
+void video(int w, int h) {
+    auto src = gaussianBlur(makeRandomBGR(h, w + 3, 317), {5, 5}, 1.2);
+    auto a = src.colRange(0, w), b = src.colRange(3, w + 3);
+    measure("motion", a, [&] { CHECK(!estimateGlobalMotion(a, b).empty()); });
+    VideoStabilizer stab;
+    Mat dst;
+    measure("first", a, [&] { stab.process(a, dst); });
+    measure("second", b, [&] { stab.process(b, dst); });
+    CHECK(!stab.correction().empty());
+    stab.process(a, dst);
+    const size_t state = live.load();
+    measure("tracking", b, [&] { stab.process(b, dst); });
+    CHECK(!stab.correction().empty());
+    CHECK(live == state);
+    for (int i = 0; i < 10; ++i) {
+        stab.process(i % 2 ? b : a, dst);
+        CHECK(live == state);
+    }
+    src.setTo(0);
+    measure("cut", a, [&] { stab.process(a, dst); });
+    CHECK(stab.correction().empty());
+    measure("blank", b, [&] { stab.process(b, dst); });
+    CHECK(stab.correction().empty());
+    measure("reset", a, [&] { stab.reset(); });
+    CHECK(stab.workspace().reservedBytes() == 0);
+}
+} // namespace
+
+int main() {
+    std::puts("case,size,start_bytes,peak_bytes,end_bytes,above_start,allocations,requested_bytes,"
+              "mat_start,mat_peak,mat_allocations");
+    baseline = live.load();
+    {
+        Mat m(8, 16, U8C1);
+        auto held = live.load();
+        CHECK(held >= baseline + 128);
+        std::vector<uint8_t> bytes(512);
+        CHECK(live >= held + 512);
+    }
+    for (Size s : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}}) {
+        images(s.width, s.height);
+        CHECK(live == baseline);
+        reduction(s.width, s.height);
+        CHECK(live == baseline);
+        flow(s.width, s.height);
+        CHECK(live == baseline);
+        video(s.width, s.height);
+        CHECK(live == baseline);
+    }
+    return g_failed ? 1 : 0;
+}

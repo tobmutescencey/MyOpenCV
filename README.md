@@ -99,7 +99,7 @@ cmake --build build/release --target sample_video
 | `MYCV_BUILD_BENCH` | OFF | 构建性能测试程序 `bench`，需要 OpenCV |
 | `MYCV_MEMORY_STATS` | OFF | 统计 Mat 缓冲区和角点筛选存储，测试目标为 `test_memory_stats` |
 
-[构建与测试指南](docs/guide.md#编译与测试)列出了内存统计和基准命令。Mat 计数只覆盖像素缓冲区，评估设备内存预算时还需计入临时向量、编解码器等开销。
+[构建与测试指南](docs/guide.md#编译与测试)列出了内存统计和基准命令。[专项内存报告](docs/benchmarks/memory.md)对比 VGA、720p 和 1080p 下的 Mat 缓冲区与 C++ 动态分配峰值，覆盖常用算子、光流和视频防抖。
 
 ## 支持范围与许可
 
