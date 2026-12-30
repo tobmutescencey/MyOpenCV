@@ -257,6 +257,8 @@ void video(int w, int h, bool external) {
     src.setTo(0);
     measure(external ? "external_cut" : "cut", a, [&] { process(a); });
     CHECK(calls <= 120);
+    // 固定平移纹理的原图回退，原 720p 峰值增量为 1,230,880 B。
+    if (w == 1280 && h == 720) CHECK(peak.load() - state < 512 * 1024);
     CHECK(stab.correction().empty());
     measure(external ? "external_blank" : "blank", b, [&] { process(b); });
     CHECK(stab.correction().empty());

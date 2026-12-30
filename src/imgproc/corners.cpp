@@ -59,7 +59,48 @@ struct PeakCollector {
     double quality;
     std::vector<Candidate> &candidates;
     size_t keep;
-    float best = 0;
+    int limit, cell;
+    float best = 0, minScore = 0;
+    // 小配额且原上界较大时才试探，避免检查成本超过直接分批的代价。
+    size_t batch = limit > 0 && limit <= 256 && keep > 2048 ? 1024 : 2 * keep;
+
+    // 在较强的一半中找 limit 个相距至少 2d 的点，原地放在该段开头。
+    // 任一入选点至多覆盖其中一个，所以选满前不可能轮到较弱的一半。
+    // 若最终质量阈值淘汰了其中任一点，较弱的一半也会全部出局。
+    bool separated(size_t first) {
+        size_t found = 0;
+        const double span = 2.0 * cell;
+        // 只试少量候选，找不到足够的互斥点时保留全部，稍后再试。
+        const size_t end = std::min(candidates.size(), first + 4 * size_t(limit));
+        for (size_t i = first; i < end; ++i) {
+            auto p = candidates[i];
+            size_t j = 0;
+            for (; j < found; ++j) {
+                auto q = candidates[first + j];
+                double dx = p.x - q.x, dy = p.y - q.y;
+                if (dx * dx + dy * dy < span * span) break;
+            }
+            if (j < found) continue;
+            std::swap(candidates[first + found], candidates[i]);
+            if (++found == size_t(limit)) return true;
+        }
+        return false;
+    }
+
+    void trim() {
+        const size_t half = batch / 2;
+        auto first = candidates.rbegin();
+        auto middle = first + half; // 分区后指向被舍弃一半中的最强点
+        std::nth_element(first, middle, candidates.rend(), stronger);
+        // 同分平台上分界值不再升高，扩大下一次试探的批量。
+        if (batch == 2 * keep || (middle->score > minScore && separated(half))) {
+            // 同分的新点行列号更大，仍须参加排序。
+            minScore = middle->score;
+            candidates.erase(candidates.begin(), candidates.begin() + half);
+        } else {
+            batch = std::min(2 * batch, 2 * keep);
+        }
+    }
 
     void collect(const Mat &scores, int y) {
         auto bottom = scores.ptr<float>(y % 3);
@@ -74,16 +115,11 @@ struct PeakCollector {
         // 当前阈值只会升高。掩码限制候选中心，不屏蔽参与非极大值抑制的邻点。
         const double threshold = quality * best;
         for (int x = 1; x < scores.cols - 1; ++x) {
-            if (!(rows[1][x] > threshold) || (allowed && !allowed[x]) || !peak(rows, x, false))
+            if (!(rows[1][x] > threshold) || rows[1][x] < minScore || (allowed && !allowed[x]) ||
+                !peak(rows, x, false))
                 continue;
             candidates.push_back({x, y - 1, rows[1][x]});
-            // 若最终阈值淘汰了保留点，较弱的点也一定被淘汰。
-            if (candidates.size() == 2 * keep) {
-                // 从后向前分区，同分时新加入的点优先。最强的 keep 个留在末尾。
-                auto first = candidates.rbegin();
-                std::nth_element(first, first + keep, candidates.rend(), stronger);
-                candidates.erase(candidates.begin(), candidates.begin() + keep);
-            }
+            if (candidates.size() == batch) trim();
         }
     }
 };
@@ -167,7 +203,7 @@ std::vector<Point2f> goodFeaturesToTrack(const Mat &src, int limit, double quali
     int cell = int(std::clamp(std::ceil(distance), 1.0, double(extent)));
     std::vector<Candidate> candidates;
     const size_t keep = candidateBound(limit, cell, candidates.max_size());
-    PeakCollector peaks{mask, quality, candidates, keep};
+    PeakCollector peaks{mask, quality, candidates, keep, limit, cell};
     Mat scores;
     response(src, scores, block, 3, BORDER_REFLECT_101, harris, k, &peaks);
     scores.release();

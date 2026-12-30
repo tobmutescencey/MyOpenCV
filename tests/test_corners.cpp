@@ -1,8 +1,8 @@
 #include "test_utils.hpp"
-#include <mycv/mycv.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <mycv/mycv.hpp>
 
 // 用完整响应图和朴素两两距离做参照，独立检查行缓存、阈值、并列顺序与间距。
 static void checkSelection(const mycv::Mat &src, const mycv::Mat &mask, int block, bool harris,
@@ -94,7 +94,8 @@ static void testBoundedSelection() {
     }
     // 多批弱候选之后才出现强响应，部分先前保留的点也会被最终阈值淘汰。
     for (int y = 0; y < 39; ++y)
-        for (int x = 0; x < board.cols; ++x) board.ptr(y)[x] /= 16;
+        for (int x = 0; x < board.cols; ++x)
+            board.ptr(y)[x] /= 16;
     checkSelection(board, mask, 3, false, .01, 2, 10);
     checkSelection(board, {}, 3, true, .1, 2, 10);
     auto random = cvtColor(makeRandomBGR(99, 129, 32), COLOR_BGR2GRAY);
@@ -102,7 +103,33 @@ static void testBoundedSelection() {
         checkSelection(random, {}, 3, harris, .01, 2, 13);
 }
 
+static void testSpatialSelection() {
+    using namespace mycv;
+    auto gray = cvtColor(makeRandomBGR(247, 329, 317), COLOR_BGR2GRAY).roi({3, 1, 321, 241});
+    auto mask = Mat::ones(241, 321, U8C1);
+    mask.roi({80, 40, 100, 101}).setTo(0);
+    for (bool harris : {false, true}) {
+        checkSelection(gray, {}, 3, harris, .01, 5, 180);
+        checkSelection(gray, mask, 3, harris, .01, 6.25, 32);
+        // 响应集中在窄条中，试探可能失败，不能把数量当成间距保证。
+        checkSelection(gray.rowRange(0, 60), {}, 3, harris, .01, 16, 180);
+        checkSelection(gray, {}, 3, harris, .01, 4, 257);
+    }
+
+    // 同分的新点必须优先。最后若干行的强响应还能改变最终质量阈值。
+    for (int y = 0; y < gray.rows; ++y)
+        for (int x = 0; x < gray.cols; ++x)
+            gray.ptr(y)[x] = (x / 2 + y / 2) % 2 ? 30 : 0;
+    checkSelection(gray, {}, 3, false, .01, 6, 20);
+    for (int y = 221; y < gray.rows; ++y)
+        for (int x = 0; x < gray.cols; ++x)
+            gray.ptr(y)[x] *= 8;
+    checkSelection(gray, mask, 3, false, .1, 6, 20);
+    checkSelection(gray, {}, 3, true, .1, 6, 20);
+}
+
 int main() {
+    testSpatialSelection();
     testStreamingSelection();
     testBoundedSelection();
     using namespace mycv;
@@ -114,7 +141,8 @@ int main() {
     for (bool harris : {false, true}) {
         auto pts = goodFeaturesToTrack(src, 0, .01, 3, {}, 3, harris);
         CHECK(pts.size() == 4);
-        for (auto p : pts) CHECK((p.x == 5 || p.x == 16) && (p.y == 5 || p.y == 16));
+        for (auto p : pts)
+            CHECK((p.x == 5 || p.x == 16) && (p.y == 5 || p.y == 16));
         CHECK(goodFeaturesToTrack(src, 2, .01, 3, {}, 3, harris).size() == 2);
         CHECK(goodFeaturesToTrack(src, 0, .01, 20, {}, 3, harris).size() == 1);
     }
