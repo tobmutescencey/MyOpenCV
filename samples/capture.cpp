@@ -95,15 +95,29 @@ static int benchmark(mycv::VideoCapture &cap) {
 }
 
 int main(int argc, char **argv) {
-    bool bench = argc == 2 && std::string_view(argv[1]) == "--bench";
-    bool track = argc == 2 && std::string_view(argv[1]) == "--track-red";
-    if (argc != 1 && !bench && !track) {
-        std::cerr << "Usage: sample_capture [--bench | --track-red]\n";
+    bool bench = false, track = false;
+    int device = 0;
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg(argv[i]);
+        if (arg == "--bench") {
+            bench = true;
+        } else if (arg == "--track-red") {
+            track = true;
+        } else if (arg == "--device" && i + 1 < argc) {
+            device = std::stoi(argv[++i]);
+        } else {
+            std::cerr << "Usage: sample_capture [--bench | --track-red] [--device N]\n";
+            return 2;
+        }
+    }
+    if (bench && track) {
+        std::cerr << "--bench 与 --track-red 不能同时使用\n";
         return 2;
     }
-    mycv::VideoCapture cap(0, 640, 480, (bench || track) ? 30 : 0);
+    mycv::VideoCapture cap(device, 640, 480, (bench || track) ? 30 : 0);
     if (!cap.isOpened()) {
-        std::cerr << "无法打开 /dev/video0，请检查设备、访问权限和采集格式\n";
+        std::cerr << "无法打开 /dev/video" << device
+                  << "，请检查设备节点（ls /dev/v4l/by-id/）、访问权限和采集格式\n";
         return 1;
     }
     std::cout << cap.width() << " x " << cap.height() << ", FPS = " << cap.fps() << '\n';

@@ -3,6 +3,7 @@
 #include <mycv/calib3d/camera.hpp>
 #include <mycv/calib3d/rigid.hpp>
 #include <optional>
+#include <vector>
 
 namespace mycv {
 struct RectanglePose {
@@ -15,4 +16,11 @@ struct RectanglePose {
 std::optional<RectanglePose> locateRectangle(const CameraModel &camera,
                                              const std::array<Point2f, 4> &corners, double width,
                                              double height, double maxError = 3.);
+
+// 内角点按行排列，原点为棋盘中心，X 随列号、Y 随行号增加。
+// 平移与 squareSize 同单位。缺点、求解失败或 RMS 超限返回空。
+std::optional<RectanglePose> locateChessboard(const CameraModel &camera, Size pattern,
+                                              double squareSize,
+                                              const std::vector<Point2f> &corners,
+                                              double maxRms = .6);
 } // namespace mycv
