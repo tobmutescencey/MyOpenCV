@@ -164,4 +164,62 @@ bool calibrateCamera(const Views &views, Size imageSize, Size pattern, double sq
     result = std::move(fit);
     return true;
 }
+
+bool evaluateCalibration(const CameraModel &camera, const Views &views, Size imageSize,
+                         Size pattern, CalibrationEvaluation &result) {
+    validate(camera);
+    MYCV_ASSERT(imageSize.width > 0 && imageSize.height > 0);
+    MYCV_ASSERT(pattern.width >= 3 && pattern.height >= 3 &&
+                pattern.width <= INT32_MAX / 2 / pattern.height);
+    if (views.empty()) return false;
+    const size_t count = size_t(pattern.width) * pattern.height;
+    for (const auto &view : views) {
+        MYCV_ASSERT(view.size() == count);
+        for (auto p : view)
+            MYCV_ASSERT(p.x >= 0 && p.x < imageSize.width && p.y >= 0 && p.y < imageSize.height);
+    }
+
+    // 方格边长只影响平移尺度，像素误差可直接用单位网格计算。
+    std::vector<Point3f> grid;
+    grid.reserve(count);
+    for (int y = 0; y < pattern.height; ++y)
+        for (int x = 0; x < pattern.width; ++x)
+            grid.push_back({float(x), float(y), 0});
+
+    struct Accumulator {
+        size_t n = 0;
+        double sum = 0, peak = 0;
+        void add(double squared) {
+            ++n;
+            sum += squared;
+            peak = std::max(peak, squared);
+        }
+        ReprojectionStats stats() const { return {n, n ? std::sqrt(sum / n) : 0, std::sqrt(peak)}; }
+    };
+    Accumulator all, center, edge;
+    CalibrationEvaluation report;
+    report.perView.reserve(views.size());
+    for (const auto &view : views) {
+        Vec3d r, t;
+        if (!solvePnP(grid, view, camera, r, t)) return false;
+        auto predicted = projectPoints(grid, r, t, camera);
+        Accumulator frame;
+        for (size_t i = 0; i < count; ++i) {
+            auto p = view[i];
+            double dx = double(predicted[i].x) - p.x, dy = double(predicted[i].y) - p.y;
+            double squared = dx * dx + dy * dy;
+            bool inside = p.x >= .25 * imageSize.width && p.x < .75 * imageSize.width &&
+                          p.y >= .25 * imageSize.height && p.y < .75 * imageSize.height;
+            (inside ? center : edge).add(squared);
+            frame.add(squared);
+            all.add(squared);
+        }
+        report.perView.push_back(frame.stats());
+    }
+    report.overall = all.stats();
+    report.center = center.stats();
+    report.edge = edge.stats();
+    result = std::move(report);
+    return true;
+}
 } // namespace mycv

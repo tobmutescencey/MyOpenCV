@@ -5,6 +5,14 @@
 
 using namespace mycv;
 
+static void comparePeak(const Mat &image, const Mat &pattern, TemplateMetric metric) {
+    auto full = matchTemplate(image, pattern, metric);
+    auto peak = matchTemplatePeak(image, pattern, metric);
+    CHECK(peak.bounds.x == full.bounds.x && peak.bounds.y == full.bounds.y &&
+          peak.bounds.width == full.bounds.width && peak.bounds.height == full.bounds.height);
+    CHECK(peak.score == full.score || (std::isnan(peak.score) && std::isnan(full.score)));
+}
+
 static void reference(const Mat &image, const Mat &pattern, TemplateMetric metric) {
     auto m = matchTemplate(image, pattern, metric);
     CHECK(m.response.type == F64C1 && m.response.rows == image.rows - pattern.rows + 1 &&
@@ -88,6 +96,7 @@ static void checkPyramid() {
     for (auto metric : {M::SAD, M::SSD, M::NCC, M::ZNCC}) {
         for (Point p : {Point{0, 0}, Point{67, 40}, Point{35, 17}}) {
             auto pattern = image.roi({p.x, p.y, 32, 31});
+            comparePeak(image, pattern, metric);
             auto exact = matchTemplate(image, pattern, metric);
             for (int level : {0, 1, 2}) {
                 auto m = matchTemplatePyramid(image, pattern, metric, level);
@@ -106,6 +115,16 @@ static void checkPyramid() {
     }
     CHECK_THROWS(matchTemplatePyramid(image, patch, M::SSD, -1));
     CHECK_THROWS(matchTemplatePyramid(image, patch, M::SSD, 1, -1));
+    auto flat = image.roi({3, 2, 64, 48});
+    auto probe = patch.clone();
+    flat.setTo(80);
+    for (auto metric : {M::SAD, M::SSD, M::NCC, M::ZNCC}) comparePeak(flat, probe, metric);
+    auto invalid = matchTemplatePyramid(flat, probe, M::ZNCC);
+    CHECK(!invalid.bounds.width && std::isnan(invalid.score));
+    CHECK(matchTemplatePyramid(flat, probe, M::NCC).bounds.width == probe.cols);
+    flat.ptr(47)[63] = 81;
+    auto corner = flat.roi({33, 19, 31, 29});
+    CHECK(matchTemplatePyramid(flat, corner, M::ZNCC, 0).score == 1);
     image.setTo(0);
     CHECK(std::isnan(matchTemplatePyramid(image, patch, M::ZNCC).score));
 }

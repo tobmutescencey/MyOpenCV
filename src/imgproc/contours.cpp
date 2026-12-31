@@ -92,6 +92,19 @@ void floodMark(const Mat &bin, Point seed, std::vector<uint8_t> &visited) {
     }
 }
 
+// 判断 ax*by > ay*bx。坐标差的绝对值最多为 UINT32_MAX，
+// 先比较符号，再用无符号乘积比较大小，避免有符号乘法和相减溢出。
+bool turnsLeft(const Point &o, const Point &a, const Point &b) {
+    const int64_t ax = int64_t(a.x) - o.x, ay = int64_t(a.y) - o.y;
+    const int64_t bx = int64_t(b.x) - o.x, by = int64_t(b.y) - o.y;
+    const bool negL = ax && by && ((ax < 0) != (by < 0));
+    const bool negR = ay && bx && ((ay < 0) != (bx < 0));
+    if (negL != negR) return negR;
+    const uint64_t lhs = uint64_t(std::abs(ax)) * std::abs(by);
+    const uint64_t rhs = uint64_t(std::abs(ay)) * std::abs(bx);
+    return negL ? lhs < rhs : lhs > rhs;
+}
+
 } // namespace
 
 std::vector<std::vector<Point>> findContours(const Mat &binary) {
@@ -148,24 +161,71 @@ double contourArea(const std::vector<Point> &contour) {
     return static_cast<double>(std::abs(twice) * 0.5L);
 }
 
+namespace {
+double segmentLength(Point a, Point b) { return std::hypot(double(a.x) - b.x, double(a.y) - b.y); }
+
+// 凸性判断复用凸包的无溢出转向判断。
+bool sameTurn(Point a, Point b, Point c, bool left) {
+    return left ? turnsLeft(a, b, c) : turnsLeft(c, b, a);
+}
+} // namespace
+
+bool isContourConvex(const std::vector<Point> &p) {
+    if (p.size() < 3) return false;
+    bool left = turnsLeft(p.back(), p[0], p[1]);
+    for (size_t i = 0; i < p.size(); ++i)
+        if (!sameTurn(i ? p[i - 1] : p.back(), p[i], p[(i + 1) % p.size()], left)) return false;
+    return true;
+}
+
+double arcLength(const std::vector<Point> &p, bool closed) {
+    if (p.size() < 2) return 0;
+    double length = closed ? segmentLength(p.back(), p.front()) : 0;
+    for (size_t i = 1; i < p.size(); ++i)
+        length += segmentLength(p[i - 1], p[i]);
+    return length;
+}
+
+ContourStats analyzeContour(const std::vector<Point> &p) {
+    ContourStats stats;
+    if (p.empty()) return stats;
+    Point lo = p.front(), hi = lo, prev = p.back();
+    stats.convex = p.size() >= 3;
+    bool left = stats.convex && turnsLeft(prev, p[0], p[1]);
+    // 以首点为局部原点，减少大坐标下质心计算的消减误差。
+    long double twice = 0, mx = 0, my = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+        Point cur = p[i];
+        lo.x = std::min(lo.x, cur.x);
+        lo.y = std::min(lo.y, cur.y);
+        hi.x = std::max(hi.x, cur.x);
+        hi.y = std::max(hi.y, cur.y);
+        stats.perimeter += segmentLength(prev, cur);
+        if (stats.convex && !sameTurn(prev, cur, p[(i + 1) % p.size()], left)) stats.convex = false;
+        int64_t x = int64_t(prev.x) - p[0].x, y = int64_t(prev.y) - p[0].y;
+        int64_t u = int64_t(cur.x) - p[0].x, v = int64_t(cur.y) - p[0].y;
+        long double cross = static_cast<long double>(x) * v - static_cast<long double>(y) * u;
+        twice += cross;
+        mx += cross * (x + u);
+        my += cross * (y + v);
+        prev = cur;
+    }
+    int64_t w = int64_t(hi.x) - lo.x + 1, h = int64_t(hi.y) - lo.y + 1;
+    MYCV_ASSERT(w <= INT32_MAX && h <= INT32_MAX);
+    stats.bounds = {lo.x, lo.y, int(w), int(h)};
+    stats.area = double(std::abs(twice) / 2);
+    if (twice != 0) {
+        stats.cx = double(p[0].x + mx / (3 * twice));
+        stats.cy = double(p[0].y + my / (3 * twice));
+    }
+    return stats;
+}
+
 std::vector<Point> convexHull(std::vector<Point> pts) {
     if (pts.size() < 3) return pts;
 
     std::sort(pts.begin(), pts.end(),
               [](const Point &a, const Point &b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
-
-    // 判断 ax*by > ay*bx。坐标差的绝对值最多为 UINT32_MAX，
-    // 先比较符号，再用无符号乘积比较大小，避免有符号乘法和相减溢出。
-    auto turnsLeft = [](const Point &o, const Point &a, const Point &b) {
-        const int64_t ax = int64_t(a.x) - o.x, ay = int64_t(a.y) - o.y;
-        const int64_t bx = int64_t(b.x) - o.x, by = int64_t(b.y) - o.y;
-        const bool negL = ax && by && ((ax < 0) != (by < 0));
-        const bool negR = ay && bx && ((ay < 0) != (bx < 0));
-        if (negL != negR) return negR;
-        const uint64_t lhs = uint64_t(std::abs(ax)) * std::abs(by);
-        const uint64_t rhs = uint64_t(std::abs(ay)) * std::abs(bx);
-        return negL ? lhs < rhs : lhs > rhs;
-    };
 
     std::vector<Point> hull;
     hull.reserve(pts.size() * 2);

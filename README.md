@@ -1,10 +1,40 @@
 # MyOpenCV
 
-MyOpenCV 是一个用 C++17 实现的轻量级计算机视觉库，面向希望从数学公式读到可运行代码的开发者。它提供矩阵运算、图像处理、特征匹配、相机标定和视频防抖。核心库独立构建，OpenCV 仅用于可选的结果对照和性能测试。
+MyOpenCV 是面向机器人应用的 C++17 轻量机器视觉框架，重点是实时性、低开销、易用性和模块组合。应用开发者可以从标记目标和连续跟踪开始，算法开发者可以直接使用矩阵、图像处理、空间几何与固定工作区接口。核心库独立构建，OpenCV 仅用于可选对照与基准。
 
 [设计理念与架构实践](docs/architecture.md) · [接口与算法指南](docs/guide.md) · [示例程序](samples/) · [性能与内存报告](docs/benchmarks/README.md) · [技术路线](docs/roadmap.md)
 
-当前进入[第四阶段 · 模式匹配与视觉追踪](docs/matching-tracking.md)，已实现[灰度模板定位](docs/guide.md#灰度模板定位)、[归一化相关与金字塔搜索](docs/guide.md#归一化相关与金字塔搜索)、[边缘形状匹配](docs/guide.md#边缘形状匹配)和[平面目标定位](docs/guide.md#平面目标定位)。
+## 从标记物体开始
+
+[上手指南](docs/perception.md) 演示如何在首帧单击彩色几何标记或框选有纹理的工件，跟踪它的像素位置，保存模板并在另一段视频中重新定位。无窗口应用可直接提供点击坐标或矩形。失锁时没有有效位置。空间定位和机械臂控制还需标定和独立验证。
+
+```cpp
+#include <mycv/perception.hpp>
+
+mycv::ObjectTracker tracker;
+if (tracker.selectAt(firstFrame, {80, 60})) {
+    auto result = tracker.update(nextFrame);
+    if (result.valid()) {
+        auto pixel = result.track->center;
+    }
+}
+```
+
+[空间定位示例](docs/spatial.md)演示如何用虚拟标定板求解手眼变换，将跟踪像素映射到机械臂基座下的工作平面。
+
+[机械臂跟随仿真](docs/servo.md)将相机、跟踪、工作平面定位和三轴位置伺服组成闭环，无需硬件即可回放遮挡和恢复。
+
+## 可复用的算法模块
+
+[组合检测器、跟踪器和输出](docs/perception.md#组合检测器跟踪器和输出) 支持灰度或彩色几何标记、固定候选容量、分阶段计时和超限诊断。
+
+[HSV 颜色筛选](docs/guide.md#hsv-转换与颜色筛选)支持跨零色相和 BGR 直接生成掩膜。行流水线支持[后端选择、自定义行算子与可选计时](docs/guide.md#后端选择与自定义行算子)。通过[执行计划](docs/guide.md#执行计划与内存预算)可预估流水线延迟和工作区容量。采集端可用 [RowPipeline](docs/guide.md#可组合的逐行预处理) 串联灰度转换、滤波、二值化和形态学操作，再通过 [ComponentStream](docs/guide.md#逐行输入与帧尾处理) 逐行提交灰度数据并复用输入行。固定阈值无需整帧像素缓冲，局部阈值按窗口半径缓存像素行。
+
+[流式连通域分析](docs/guide.md#流式连通域分析)和[逐行几何标记检测](docs/guide.md#逐行几何标记检测)，支持四档按需统计、固定阈值、局部自适应阈值和[形状质量筛选](docs/guide.md#标记质量与遮挡实验)，整帧接口的工作区容量只随图像宽度增长。基础算子包括[直线与椭圆拟合](docs/guide.md#直线与椭圆拟合)和[轮廓筛选与形状描述](docs/guide.md#轮廓筛选与形状描述)。
+
+相机标定与三维几何支持[特征点与矫正图像对齐](docs/guide.md#让特征点与矫正图像对齐)。
+
+[模式匹配与视觉追踪](docs/matching-tracking.md)已完成合成基线，涵盖[灰度模板定位](docs/guide.md#灰度模板定位)、[归一化相关与金字塔搜索](docs/guide.md#归一化相关与金字塔搜索)、[边缘形状匹配](docs/guide.md#边缘形状匹配)、[平面目标定位](docs/guide.md#平面目标定位)、[单目标连续跟踪](docs/guide.md#单目标连续跟踪)和[多目标重捕获](docs/guide.md#失锁重捕获与多目标追踪)。
 
 ## 快速开始
 
@@ -64,6 +94,7 @@ cmake --build build --target gray
 | 特征与拼接 | Shi–Tomasi、Harris、BRIEF、ORB、单应矩阵、RANSAC | [双图拼接](docs/guide.md#双图自动拼接) |
 | 标定与位姿 | 棋盘格标定、投影、PnP、鲁棒位姿估计 | [相机模型](docs/guide.md#相机模型与位姿估计) |
 | 双视图几何 | 对极线、八点法、位姿恢复、三角测量、整数视差与深度 | [对极几何](docs/guide.md#双视图对极几何)、[双目块匹配](docs/guide.md#双目块匹配) |
+| 姿态融合 | 相机与 IMU [安装旋转、时钟与零偏联合标定](docs/guide.md#相机与-imu-联合标定)、[大时差搜索](docs/guide.md#大时差搜索与周期运动歧义)、在线零偏跟踪和视觉恢复 | [合成姿态回放](docs/guide.md#合成姿态回放) |
 | 单目里程计 | 双帧初始化、稀疏地图跟踪、相机中心轨迹 | [单目视觉里程计](docs/guide.md#单目视觉里程计) |
 | 光束法平差 | 固定内参，联合优化多帧位姿与三维点 | [联合优化](docs/guide.md#光束法平差) |
 | 视频处理 | 金字塔 LK 光流、全局运动估计、在线防抖 | [防抖示例](docs/guide.md#视频防抖) |
@@ -105,6 +136,7 @@ MyOpenCV 按数据的使用时间分开管理图像、算子临时区和跨帧�
 |---|---|---|
 | `MYCV_SIMD` | ON | 启用受支持的手写 SIMD 内核。关闭后编译器仍可能自动向量化 |
 | `MYCV_OPENMP` | ON | 检测 OpenMP，用于部分循环的并行处理和向量化 |
+| `MYCV_GUI` | ON | 检测 SDL2 并启用窗口与交互选框。关闭后仍可使用代码标记和跟踪 |
 | `MYCV_FFMPEG` | ON | 通过 pkg-config 检测 FFmpeg，启用本地视频文件读写 |
 | `MYCV_BUILD_COMPARE_TESTS` | ON | 找到 OpenCV 时启用结果对照测试 |
 | `MYCV_BUILD_BENCH` | OFF | 构建性能测试程序 `bench`，需要 OpenCV |
@@ -114,6 +146,6 @@ MyOpenCV 按数据的使用时间分开管理图像、算子临时区和跨帧�
 
 ## 支持范围与许可
 
-当前重点是低内存图像与视频处理。嵌入式设备上的内存上限和长时间运行表现仍待验证。接口支持的类型、边界模式和误差范围见[与 OpenCV 的差异](docs/guide.md#和-opencv-的差异)。
+当前重点是让开发者用可组合的感知模块完成机器人视觉任务，同时控制延迟与内存。嵌入式设备上的内存上限和长时间运行表现仍待验证。接口支持的类型、边界模式和误差范围见[与 OpenCV 的差异](docs/guide.md#和-opencv-的差异)。
 
 项目采用 [MIT 许可证](LICENSE)。可选依赖和算法参考见[第三方说明](THIRD_PARTY.md)。

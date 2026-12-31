@@ -204,6 +204,18 @@ detail::PyramidLayout detail::pyramidLayout(Size size, Size window, int maxLevel
     return layout;
 }
 
+size_t detail::flowScratchBytes(Size size, Size window, int maxLevel) {
+    MYCV_ASSERT(size.width > 0 && size.height > 0);
+    const auto w = size_t(window.width), h = size_t(window.height);
+    size_t patch = (w + 2) * (h + 2) * sizeof(float) + alignof(float) - 1;
+    size_t flow = patch + w * h * sizeof(Pixel) + alignof(Pixel) - 1;
+    if (!maxLevel || !canReduce(size.width, size.height, window)) return flow;
+    // reduceLevel 的五列索引和 streamRows 的五行横向和。
+    uint64_t rows = uint64_t(half(size.width)) * 10 * sizeof(int) + alignof(int) - 1;
+    if (rows > std::numeric_limits<size_t>::max()) throw std::bad_alloc();
+    return std::max(flow, size_t(rows));
+}
+
 static Mat externalLevel(const Mat &src, uint8_t *&cursor) {
     int cols = half(src.cols), rows = half(src.rows);
     size_t bytes = size_t(cols) * rows;

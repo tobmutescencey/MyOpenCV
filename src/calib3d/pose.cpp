@@ -150,8 +150,14 @@ double evaluate(const World &world, const Pixels &pixels, const CameraModel &cam
 
 bool refine(const World &world, const Pixels &pixels, const CameraModel &camera, Pose &pose) {
     double lambda = 1e-3;
+    // 每轮累加前清零，复用固定大小的法方程缓冲。
+    double coefficients[36], residuals[6];
+    auto normal = Mat::wrap(6, 6, F64C1, coefficients, sizeof(coefficients));
+    auto rhs = Mat::wrap(6, 1, F64C1, residuals, sizeof(residuals));
+    Mat step;
     for (int iter = 0; iter < 40; ++iter) {
-        Mat normal = Mat::zeros(6, 6, F64C1), rhs = Mat::zeros(6, 1, F64C1), step;
+        normal.setTo(0);
+        rhs.setTo(0);
         double cost = evaluate(world, pixels, camera, pose, &normal, &rhs);
         if (!std::isfinite(cost)) return false;
         if (cost < 1e-16) return true;
@@ -205,6 +211,8 @@ bool solvePnP(const std::vector<Point3f> &objects, const Pixels &pixels, const C
     Vec3d center;
     World world;
     Pixels normalized;
+    world.reserve(objects.size());
+    normalized.reserve(objects.size());
     for (size_t i = 0; i < objects.size(); ++i) {
         auto p = objects[i];
         XY q;

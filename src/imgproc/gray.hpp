@@ -13,5 +13,6 @@ inline void grayRowScalar(const uint8_t *src, uint8_t *dst, int width) {
     }
 }
 
+void grayRow(const uint8_t *src, uint8_t *dst, int width, bool accelerated);
 void grayRow(const uint8_t *src, uint8_t *dst, int width);
 } // namespace mycv::detail

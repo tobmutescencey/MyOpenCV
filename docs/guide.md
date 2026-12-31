@@ -4,6 +4,15 @@
 
 命令均从仓库根目录运行。历史耗时用于说明实现取舍，具体测量条件见[性能报告](benchmarks/README.md)。
 
+## 选择入口
+
+| 要完成的任务 | 从这里开始 |
+|---|---|
+| 单击彩色标记或框选纹理工件 | [目标标记与跟踪](perception.md) |
+| 已知颜色与形状，按行处理相机数据 | [颜色与几何联合筛选](#颜色与几何联合筛选) |
+| 对照模板匹配、光流与重捕获算法 | [匹配与跟踪实验](matching-tracking.md) |
+| 选择内存策略、调整内核 | [架构与资源约定](architecture.md) |
+
 ## 复用临时缓冲区
 
 在循环外创建一个 [Workspace](../include/mycv/core/workspace.hpp)，按顺序交给多个算子。下面的函数适用于非空 U8C3 输入。
@@ -75,7 +84,7 @@ auto peak = work.peakBytes();
 | [BGR 转灰度](../src/imgproc/gray.hpp) | `cvtColor`、`pyrDownGray` | 从第 0 列开始，每块读 48 字节，保留 15 位权重和一次舍入 |
 | 3×3 Sobel | 单通道 `sobel` 只算指定方向。`spatialGradient`、Canny、角点响应同时算两个方向 | 左右边界各留一列，至少 18 列才有完整块。两个方向共用对角差，16 位有符号数足以容纳 ±1020 |
 
-默认在 x86-64 GCC/Clang 上单独编译 AVX2 函数，每行检查 CPU 支持和行宽。其他目标可直接运行标量实现。用 `-DMYCV_SIMD=OFF` 关闭手写指令，包括原有的 SSE2 灰度形态学。编译器自动向量化和 OpenMP 由各自的选项控制，三种配置的对照见[实测报告](benchmarks/README.md#标量与-simd-行内核)。
+默认在 x86-64 GCC/Clang 上单独编译 AVX2 函数并检查 CPU 支持。启用 NEON 的 AArch64 构建提供 BGR 灰度转换及单向 8 位 Sobel 内核。流水线在构造时选择后端，短行和尾部沿用标量公式。用 `-DMYCV_SIMD=OFF` 关闭手写指令，包括原有的 SSE2 灰度形态学。编译器自动向量化和 OpenMP 由各自的选项控制，三种配置的对照见[实测报告](benchmarks/README.md#标量与-simd-行内核)。
 
 ## 接口索引
 
@@ -93,7 +102,7 @@ auto peak = work.peakBytes();
 | 图像拼接 | `stitch` | 双图自动配准、手动指定单应矩阵、羽化融合 |
 | 单应矩阵 | `findHomography` | 全点拟合、RANSAC 与内点掩码 |
 | 几何变换 | `warpAffine`、`warpPerspective`、`remap` | 最近邻、双线性插值 |
-| 颜色与缩放 | `cvtColor`、`resize` | BGR 转灰度，双线性缩放 |
+| 颜色与缩放 | `cvtColor`、`inRange`、`hsvMask`、`resize` | BGR 转灰度或 HSV、范围筛选、双线性缩放 |
 | 阈值处理 | `threshold` | 五种固定阈值模式 |
 | 边界处理 | `borderInterpolate`、`copyMakeBorder` | `BORDER_REPLICATE`、`BORDER_REFLECT_101` |
 | 通用滤波 | `filter2D`、`convolve2D`、`sepFilter2D` | 二维互相关与分离滤波，8U 输入，支持 8U、16S、32F、64F 输出 |
@@ -101,7 +110,7 @@ auto peak = work.peakBytes();
 | 图像求导 | `sobel`、`scharr`、`laplacian`、`spatialGradient` | 前三者可选输出深度，`spatialGradient` 同时输出两个 16S 梯度分量 |
 | 形态学 | `getStructuringElement`、`erode`、`dilate` | 矩形、十字形、椭圆形结构元素 |
 | 绘图 | `line`、`rectangle`、`circle`、`ellipse` | 直线、矩形、圆、轴对齐椭圆 |
-| 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect` | 外轮廓提取、外接矩形、面积、凸包与最小面积旋转矩形 |
+| 轮廓与几何 | `findContours`、`boundingRect`、`contourArea`、`convexHull`、`minAreaRect`、`fitLine`、`fitEllipse` | 外轮廓、面积、凸包、外接矩形、直线与椭圆拟合 |
 | 棋盘标定 | `cornerSubPix`、`findChessboardCorners`、`calibrateCamera` | 平面标定及内外参联合优化 |
 | 相机几何 | `rodrigues`、`projectPoints`、`undistortPoints`、`initUndistortMap`、`undistort`、`solvePnP` | 已知内参的针孔相机 |
 | 视频防抖 | `estimateAffinePartial2D`、`estimateGlobalMotion`、`VideoStabilizer` | 平移、旋转、等比缩放补偿 |
@@ -410,7 +419,14 @@ Linux 实时模式需要 V4L2 和 SDL2。保持棋盘完整可见，绿色圆圈
 
 ```bash
 ./build/sample_calibrate 9 6 25 photos/*.pgm
+./build/sample_calibrate 9 6 25 train/*.pgm --validate validation/*.pgm
 ```
+
+提前留出不同姿态的照片，避免同一照片的副本或相邻帧跨组。样例拒绝两组中完全相同的路径，跳过并列出未检测到完整棋盘的照片。验证组不参与内参和畸变系数拟合。`evaluateCalibration` 用每张验证照片的全部角点求棋盘位姿，再计算同一组角点的重投影误差。这个指标衡量固定相机模型与新视图的吻合程度，不能单独证明三维定位精度。
+
+每个角点的误差为预测与观测像素的欧氏距离。总体 RMS 按全部角点的平方误差求平均后开方。按观测坐标分区，中心为横纵坐标均落在对应尺寸的 [25%, 75%) 内的矩形，其余为边缘。`count == 0` 表示该区无覆盖。方格边长只影响平移尺度，评估使用单位网格。
+
+可运行 `test_calibration` 复现 640×480 合成棋盘实验。10 张用于标定，另 2 张向右偏移用于验证。一次桌面 Release 测得标定 RMS 0.0303 px，验证 RMS 0.0698 px，其中中心 74 点为 0.0453 px，边缘 34 点为 0.1050 px。该实验只覆盖部分边缘。
 
 ```cpp
 std::vector<std::vector<mycv::Point2f>> views;
@@ -455,6 +471,47 @@ if (mycv::solvePnP(object, image, camera, r, t)) {
 - 世界点到相机坐标的变换为 Xc = R Xw + t。旋转向量长度是弧度，平移与三维点使用同一单位。投影时深度不能为零。
 - 平面至少 4 对点，以单应矩阵初始化；非平面至少 6 对点，以 DLT 初始化。两者均用阻尼最小二乘优化像素重投影误差。点数不足、退化或求解失败返回 false，保留输出。普通 `solvePnP` 使用全部点，存在误匹配时可用 `solvePnPRansac`。
 - `undistortPoints` 用牛顿法返回归一化坐标，不能直接当成原始像素输入上述示例。`undistort` 支持 U8C1、U8C3，保持原尺寸与内参。处理视频时可先调用 `initUndistortMap(camera, size, mapX, mapY)`，然后逐帧复用 `remap`。
+
+### 三维刚体变换
+
+`RigidTransform` 使用右手系和列向量。用目标坐标系在前、源坐标系在后的方式命名变换。例如，`cameraFromBoard` 把标定板上的点变换到相机坐标系，与 `solvePnP` 输出方向一致。所有平移和点必须使用同一长度单位。
+
+```cpp
+#include <mycv/calib3d/rigid.hpp>
+#include <cmath>
+
+int main() {
+    using mycv::RigidTransform;
+    auto cameraFromBoard = RigidTransform::fromRodrigues({}, {10, 0, 500});
+    auto baseFromCamera = RigidTransform::fromEuler({0, 0, std::acos(-1.0) / 2}, {100, 0, 0});
+    auto baseFromBoard = baseFromCamera * cameraFromBoard;
+    auto p = baseFromBoard.transformPoint({20, 0, 0}); // (100, 30, 500) mm
+    auto back = baseFromBoard.inverse().transformPoint(p);
+    return std::abs(back[0] - 20) < 1e-9 ? 0 : 1;
+}
+```
+
+- `transformDirection` 只旋转方向向量。变换点时用 `transformPoint`。
+- `fromEuler` 和 `euler` 按 roll、pitch、yaw 排列，单位为弧度，旋转矩阵为 Rz · Ry · Rx。俯仰角为 ±π/2 时固定 roll 为零。比较姿态时应比较旋转矩阵，因为欧拉角并不唯一。
+- `Quaterniond` 按 w、x、y、z 排列。`fromQuaternion` 归一化输入，零四元数无效。`quaternion()` 返回的 q 和 −q 表示同一旋转。
+- 可直接传入旋转矩阵和平移向量。矩阵各行的内积与单位阵对应元素之差须在 1e-9 以内，且行列式为正。变换仅存储 12 个 double，组合与求逆使用固定大小的局部变量。
+
+### 让特征点与矫正图像对齐
+
+下例将 640×480 图像矫正到 320×240。焦距减半，主点按像素中心对齐公式 `(c + 0.5) / 2 - 0.5` 换算。若还要裁剪，主点再减去裁剪框左上角的偏移。
+
+```cpp
+mycv::CameraModel camera{600, 610, 319.5, 239.5, -0.12, 0.03};
+mycv::CameraModel output{300, 305, 159.5, 119.5};
+mycv::Mat mapX, mapY;
+mycv::initUndistortMap(camera, output, {320, 240}, mapX, mapY);
+
+// 每帧使用同一组输出内参。rawPoints 为原图上的像素坐标。
+auto corrected = mycv::remap(frame, mapX, mapY);
+auto pixels = mycv::undistortPoints(rawPoints, camera, output);
+```
+
+输出相机的畸变系数必须为零。点坐标不会裁剪到图像范围内。用矫正点求位姿时传入 `output`，避免重复去畸变。两张 F32C1 映射表共需 8 字节/输出像素，本例为 600 KiB。内参、畸变系数或输出尺寸改变后需重建映射表。
 
 ## 鲁棒位姿估计与三维坐标轴
 
@@ -845,10 +902,10 @@ void imwrite(const std::string& path, const Mat& m, int jpegQuality = 95);
 ## imgproc — cvtColor
 
 ```cpp
-Mat cvtColor(const Mat& src, int code);   // 目前只实现 COLOR_BGR2GRAY
+Mat cvtColor(const Mat& src, int code);   // COLOR_BGR2GRAY 或 COLOR_BGR2HSV
 ```
 
-15 位定点系数，和 OpenCV 4.10 的 `color.simd_helpers.hpp` 一致：
+灰度转换使用 15 位定点系数，和 OpenCV 4.10 的 `color.simd_helpers.hpp` 一致：
 
 ```
 gray = (b*3735 + g*19235 + r*9798 + 16384) >> 15
@@ -858,6 +915,84 @@ gray = (b*3735 + g*19235 + r*9798 + 16384) >> 15
 - `s[0]` 是 B，配 3735；写成 `s[0]*9798` 红蓝权重对调，出来是张合理但偏色的灰度图
 
 测试：`test_compare_opencv_image` 的文件对拍、640×480 随机图、ROI 输入、五个边界色，**全部零容差**。
+
+### HSV 转换与颜色筛选
+
+输入 BGR 和输出 HSV 均为 U8C3。H 以 2° 为单位，范围 0–179。S 和 V 范围 0–255。灰色像素的 H、S 均为零，若要排除灰色，应设置大于零的饱和度下限。
+
+```cpp
+auto hsv = mycv::cvtColor(bgr, mycv::COLOR_BGR2HSV);
+auto mask = mycv::inRange(hsv, {35, 90, 50}, {85, 255, 255});
+
+// 只需掩膜时，直接按 H、S、V 各自的最小值和最大值筛选。
+mycv::HsvRange range{35, 85, 90, 255, 50, 255};
+auto fused = mycv::hsvMask(bgr, range);
+auto wrapped = mycv::hsvMask(bgr, {170, 10, 80, 255, 50, 255});
+```
+
+- `inRange` 接受 1–4 通道的 8 位无符号图。各通道同时满足闭区间时输出 255，其余为 0。边界须为有限数，非整数下限向上取整，上限向下取整。普通区间下限大于上限时没有匹配。
+- `hsvMask` 先检查亮度和饱和度，用整数交叉相乘代替除法。只有 H 允许下限大于上限，示例中对应 [170,179] 与 [0,10] 的并集。S/V 反向或超出范围会抛出异常。
+- 可用 `cvtColor(bgr, hsv, code)`、`inRange(hsv, mask, lower, upper)` 和 `hsvMask(bgr, mask, range)` 复用输出。输入输出重叠时会先复制输入。
+- `RowStep::hsvMask(range)` 只能作为首级，接收 BGR 行并直接输出单通道掩膜，可以继续串联形态学或连通域分析。它使用通用整数内核。行流水线的后端选择仍只影响灰度和 Sobel 内核。
+
+[颜色筛选示例](../samples/hsv_mask.cpp) 生成种子为 17 的 640×480 随机 BGR 图，预热 5 次后测量 60 次。一次桌面 Release 实测，分步转换和筛选的 P50 为 3.153 ms，直接筛选为 2.188 ms。两者均复用输出。直接筛选省去 921,600 B 的 HSV 图。单级逐行模式单独验证了 480 个输出行，固定工作区峰值为 664 B，不含输入及验证用图像。
+
+```bash
+cmake --build build --target sample_hsv_mask
+./build/sample_hsv_mask
+```
+
+`test_compare_opencv_image` 对 640×480 随机图进行对拍。H 按环形距离比较，H 和 S 的最大差值各为 1，V 一致。量化边界附近直接替换颜色转换实现可能改变掩膜。对同一份 HSV 数据使用样例整数区间时，`inRange` 与 OpenCV 逐像素一致。
+
+### 非均匀光照下的红色分割
+
+[评估程序](../samples/hsv_quality.cpp)默认生成 320×240 的三条水平色带，中间是红色目标，上下分别是低饱和红色干扰和蓝色背景。渐变场景从左到右将各通道乘以 15% 至 100% 的增益，高光场景在渐变上叠加白光并截断至 255。
+
+```bash
+cmake --build build --target sample_hsv_quality
+./build/sample_hsv_quality
+./build/sample_hsv_quality photo.jpg labels.pgm
+```
+
+实拍输入配同尺寸 P5 灰度标注，255 为目标，0 为背景，128 不计分。误检率为 FP/(FP+TN)，漏检率为 FN/(FN+TP)，分母为零时省略对应指标。四组均取 H=170 至 10 跨零区间。自适应组从整图宽松范围内分别取 S、V 的第 10 百分位作为下限，不使用标注。
+
+下表每格为像素误检率 / 漏检率，单位为 %。
+
+| 方法（S、V 下限） | 均匀 | 渐变 | 渐变加高光 | 实拍局部 |
+|---|---|---|---|---|
+| fixed（100、80） | 0 / 0 | 0 / 28.44 | 0 / 42.81 | 2.82 / 0 |
+| low-V（100、20） | 0 / 0 | 0 / 0 | 0 / 14.38 | 2.82 / 0 |
+| broad（60、20） | 50 / 0 | 50 / 0 | 35.31 / 8.44 | 4.18 / 0 |
+| adaptive（从 broad 收紧） | 50 / 0 | 36.56 / 3.75 | 25.31 / 14.06 | 3.97 / 0 |
+
+实拍使用 Matplotlib 样图 `grace_hopper.jpg`（512×600，需 JPEG 支持）。按零起点 (x,y,宽,高) 标注旗帜红条内部 (80,323,40,30)、(100,290,8,33) 为目标，背景取 (380,70,100,180)、(200,154,110,14)、(80,400,100,70)、(40,95,50,50)，其余忽略。仅覆盖 1,464 个目标和 29,040 个背景像素，不能代表整图或设备现场表现。
+
+本组合成暗区只需降低 V 下限。高光还会降低饱和度，放宽 S 虽能减少漏检，也会引入相近背景。整图分位数受干扰色占比影响，不能保证改善两项指标。
+
+### 逐行光照补偿与高光填补
+
+```cpp
+mycv::HsvRange red{170, 10, 100, 255, 80, 255};
+mycv::HsvLighting light{32, 20, 48};
+auto mask = mycv::hsvMask(bgr, red, light);
+auto first = mycv::RowStep::hsvMask(red, light);
+```
+
+默认关闭补偿。每行从左按 `blockWidth` 划分不重叠的块，尾块按实际长度处理。块内 V 下限取 `max(vFloor, round(vMin × 块内最大V / 255))`，其中 0 ≤ vFloor ≤ vMin。块宽为零时使用原下限。亮点可能抬高同块暗区的阈值。
+
+当 vMax 为 255 时，可填补左右均命中、长度不超过 `maxGlareWidth` 的水平缺口。缺口内每个像素都必须满足 V=255 且 S < sMin。填补可跨块，不改变原图。零长度配置关闭填补。白色间隔也可能被误填，实际使用应按目标尺度限制长度。
+
+上述 320×240 渐变加高光实验的桌面 Release 结果如下。复用输出，预热一次，测量 40 次取第 38 小值。计时只含掩膜计算。单级逐行工作区预算均为 351 B，未计对象、输入和输出，补偿不增加缓存行。
+
+| 方法 | 漏检率 | 误检率 | P95 |
+|---|---|---|---|
+| 固定范围 | 42.81% | 0% | 0.104 ms |
+| 仅分块补偿 | 14.38% | 0% | 0.290 ms |
+| 分块补偿并填补高光 | 0% | 0% | 0.371 ms |
+
+高光缺口宽 46 像素，落在示例选用的 48 像素上限内。实拍局部漏检仍为零，误检由 818 增至 819 像素，P95 从 0.799 增至 1.676 ms。
+
+可用 `sample_hsv_quality photo.jpg labels.pgm target.ppm` 提供独立的彩色目标裁剪图。合成实验使用上一场景中间 40 行作为已知目标区域。roi-raw 直接采用 `adaptHsvRange` 输出，roi 将学到的 S、V 下限减半但不低于宽松范围下限，两者均启用分块和填补。渐变场景漏检率从 16.56% 降至 0%，加高光后从 43.44% 降至 16.25%。跨帧分位数仍可能过严，暂保留为实验选项。
 
 ## imgproc — 几何变换
 
@@ -1068,6 +1203,373 @@ RotatedRect minAreaRect(const std::vector<Point> &contour);        // 最小旋�
 
 测试：轴对齐矩形、旋转 30°、三角形、正方形、16 边形近似圆、随机 200 点。对拍要求面积差小于 1 像素²，输入点最大出界距离小于 0.6 像素。
 
+### 流式连通域分析
+
+`analyzeComponents` 接受 U8C1 图像，默认把非零像素作为前景，按 8 连通返回所有分量，包括接触边界的分量。4 连通只认上下左右，8 连通还包括对角相邻。输入为 ROI 时，坐标和边界均相对 ROI。结果按分量结束顺序输出，同一行结束的分量不保证左右顺序。
+
+```cpp
+mycv::ComponentOptions options;
+options.connectivity = 4;
+options.mode = mycv::ComponentMode::Centroid;
+options.minPixels = 20;
+options.excludeBorder = true;
+auto components = mycv::analyzeComponents(mask, options);
+```
+
+通过 `ComponentOptions::mode` 按需选择统计量。默认 Full，几何标记检测始终使用 Full。各档使用不同尺寸的累加器，每次扫描开始时选择一次。下表为 [sample_components](../samples/components.cpp) 的一次桌面 Release 实测。640×480 固定阈值、8 连通，输入为 1,200 个分离的 8×8 方块，先预热 5 次，再计时 100 次。每次回调累计的像素总数均为 76,800。
+
+| ComponentMode | 可用字段，包含前面各档 | 工作区峰值 | P50 / P95 (ms) |
+|---|---|---:|---:|
+| Basic | bounds、pixels、touchesBorder | 20 KiB | 0.156 / 0.160 |
+| Centroid | cx、cy | 25 KiB | 0.161 / 0.163 |
+| Geometry | spread、anisotropy | 37.5 KiB | 0.159 / 0.164 |
+| Full | h3、h4 | 47.5 KiB | 0.216 / 0.223 |
+
+未请求的浮点字段会清零，零本身也是有效测量值，请按 mode 判断字段是否可用。切换模式后应重新核对工作区容量。各档的输出结构体大小相同，表中不含输出向量。不同图案的前景段数和分量数会影响耗时，建议按所需字段和设备实测选择。
+
+令 n 为前景像素数，z 为像素相对质心的复坐标，E 表示对这些像素取平均。孔洞中的背景像素不参与统计。
+
+| 字段 | 定义 |
+|---|---|
+| `spread` | (E[abs(z)²] + 1/6) / n，1/6 为单位方形像素自身的径向二阶矩 |
+| `anisotropy` | abs(E[z²]) / n |
+| `h3` | abs(E[z³]) / n^(3/2) |
+| `h4` | abs(E[z⁴]) / n² |
+
+需要复用输出容量时调用 `analyzeComponents(mask, out, workspace, options)`。只需累计总数、面积或筛选少量分量时，使用 [scanComponents 回调示例](../samples/components.cpp)。每个分量闭合后立即调用一次回调，末行仍活跃的分量在扫描结束时输出。回调中的统计对象只在本次调用期间有效。扫描期间保持输入、选项不变，不要重入同一个工作区。
+
+```bash
+cmake --build build --target sample_components
+./build/sample_components
+```
+
+用 `componentWorkspaceBytes(width, options)` 为当前连通方式和阈值模式预留对齐空间。扫描器保存相邻两行的前景段和活跃分量，不生成整帧标签图。固定阈值下，640×480 桌面样例中的两个矩形仅在对角相邻，第三个矩形接触下边界。Full 模式下，4 连通返回 3 个分量，工作区峰值 87,040 B。8 连通返回 2 个分量，峰值 48,640 B。两种方式均累计 1,800 个前景像素，且各有一个边界分量。4 连通需为相邻两行交错但互不相连的前景段预留空间。局部阈值另需每列 4 B，参数含义见下节。
+
+### 可组合的逐行预处理
+
+`RowPipeline` 以行作为输入和输出单位。可把结果交给自定义行回调，或直接串联下节的 `ComponentStream`。各级保持图像尺寸，回调按行号从 0 开始输出 U8C1。
+
+| RowOp | 与整帧接口的对应关系 | 延迟 |
+|---|---|---|
+| BgrToGray | 只允许在首级，等价于 COLOR_BGR2GRAY | 0 行 |
+| HsvMask | 只允许在首级，从 BGR 直接生成 HSV 范围掩膜 | 0 行 |
+| Binary / BinaryInv | 阈值默认 127，最大值 255，分别取大于或小于等于阈值的像素 | 0 行 |
+| Gaussian3 | 3×3 高斯，默认 sigma，REFLECT_101 | 1 行 |
+| SobelX / SobelY | 3×3 单方向一阶导数，REFLECT_101，负值截为 0，大于 255 截为 255 | 1 行 |
+| Erode3 / Dilate3 | 3×3 矩形核，取有效邻域最小值或最大值 | 1 行 |
+| Custom | 用户回调原地处理一行 U8C1，保持宽度 | 0 行 |
+
+以下代码假定已创建同尺寸的 `ComponentStream components`。两个对象各自独占一个工作区。若还需要保留梯度符号，可使用整帧 `sobel` 的 16S 输出。
+
+```cpp
+using namespace mycv;
+const std::initializer_list<RowStep> steps{
+    {RowOp::BgrToGray}, {RowOp::Gaussian3}, {RowOp::Binary, 100},
+    {RowOp::Erode3}, {RowOp::Dilate3}};
+auto plan = planRowPipeline(size, steps);
+std::vector<uint8_t> buffer(plan.workspaceBytes);
+Workspace filters(buffer.data(), buffer.size());
+RowPipeline pipeline(size, steps, filters,
+    [](int, const uint8_t *row, size_t bytes, void *ctx) {
+        static_cast<ComponentStream *>(ctx)->pushRow(row, bytes);
+    }, &components);
+for (int y = 0; y < size.height; ++y)
+    pipeline.pushRow(bgr.ptr(y), 3 * size.width);
+pipeline.finish();
+components.finish();
+```
+
+每帧先提交恰好 H 行，再从上游到下游依次调用 `finish()`。末尾各级会补齐边界，可能在一次调用中输出多行。下一帧开始前重置两个对象。回调必须同步消费数据，禁止保留指针或重入同一对象。回调异常或采集丢帧后重置整条链路。输入行在 `pushRow` 返回后可覆写。首级为灰度转换或 HSV 筛选时每行读取 3W 字节，其余情况读取 W 字节。
+
+#### 执行计划与内存预算
+
+`planRowPipeline(size, steps)` 可在分配工作区之前查询计划，构造后的 `pipeline.plan()` 返回同一组指标。至少提供一个步骤。构造时生成执行表，`reset()` 和逐行处理复用该表。
+
+| 字段 | 含义 | 上述 640×480 示例 |
+|---|---|---:|
+| inputRowBytes | 每行读取的字节数 | 1,920 |
+| stages | 合并后的执行级数 | 4 |
+| delayRows | 邻域算子累计延迟 | 3 |
+| bufferedRows | 单通道像素缓存行数 | 7 |
+| workspaceBytes | 含执行表和最坏对齐填充的容量上界，随平台而异 | 4,583 B |
+
+相邻二值化折叠为一次比较，包括反转和阈值为 255 的常量输出。高斯、腐蚀或膨胀后紧跟的二值化在写回像素时完成。高斯仍先按原规则舍入，再比较阈值。上例的五个步骤因此只需四级执行。输入不足以覆盖延迟时，第一行结果会在 `finish()` 中输出。
+
+每个邻域算子保留两行历史，通过指针轮换传递当前行。若有 K 个邻域算子，像素缓存为 (2K+1)W 字节。只要含 Sobel，所有 Sobel 级再共享一行 W 字节的独立输出。高斯和形态学按 64 列分块，纵向结果的局部数组最多占 132 B，另计栈空间。步骤表和对齐开销已计入 `workspaceBytes`。如果更换库版本，应重新查询容量。
+
+[两帧串联示例](../samples/row_pipeline.cpp) 在上述预处理和 Centroid 统计下，首个分量在收到第 74 行时输出。桌面 Release 实测预处理和连通域工作区峰值分别为 4,576 B、25,832 B，另用 1,920 B 输入行。两处固定工作区均无堆分配。示例在初始化时用向量预留底层存储。未计对象本身及栈空间。
+
+[预处理基准](../samples/row_pipeline_bench.cpp) 使用种子 100 生成同一幅 BGR 图，预热 10 帧，测量 120 帧的重置、逐行处理、帧尾处理及抽样校验，不含连通域分析。同一次 x86-64 Release 构建中连续运行三轮，标量路径的 P50 为 0.334–0.337 ms，自动选择 AVX2 时为 0.153–0.154 ms。两者的工作区峰值均为 4,576 B，抽样校验和均为 303189900。该五级组合中只有灰度转换使用手写 AVX2。时延随机器负载变化。逐像素正确性由 `test_row_pipeline` 独立验证。
+
+```bash
+cmake --build build --target sample_row_pipeline sample_row_pipeline_bench
+./build/sample_row_pipeline
+./build/sample_row_pipeline_bench
+```
+
+#### 后端选择与自定义行算子
+
+`RowPipelineOptions::backend` 默认取 `RowBackend::Auto`。用 `rowBackendAvailable` 查询是否支持 AVX2 或 NEON，显式请求不可用后端会抛出异常。Scalar 绕过手写 SIMD，编译器仍可能自动向量化。通过 `plan().backend` 查询选定后端。选定后端只影响有专用实现的灰度及 Sobel 内核。AVX2 每批处理 16 个像素，NEON 每批 8 个，Sobel 还需左右邻点。NEON 内核已用 Clang 交叉编译，尚未在 ARM 设备执行验证。
+
+以下示例在高斯之后按行调整灰度，再二值化。自定义步骤是独立执行级，前后步骤不会跨过它合并。回调可以修改当前行，不得保留指针。上下文由调用者管理，须在使用期间有效。
+
+```cpp
+using namespace mycv;
+uint8_t offset = 10;
+auto subtract = [](int, uint8_t *row, size_t width, void *user) {
+    int value = *static_cast<uint8_t *>(user);
+    for (size_t x = 0; x < width; ++x)
+        row[x] = row[x] > value ? uint8_t(row[x] - value) : 0;
+};
+const std::initializer_list<RowStep> steps{
+    {RowOp::Gaussian3}, RowStep::custom(subtract, &offset), {RowOp::Binary, 100}};
+Workspace workspace;
+auto output = [](int, const uint8_t *, size_t, void *) {};
+RowPipeline pipe({640, 480}, steps, workspace, output, nullptr, {RowBackend::Auto, true});
+```
+
+`stats().inputRows` 和 `stats().outputRows` 分别记录已成功提交和输出的行数。上例开启了计时，`stats().elapsedNs` 累计各次 pushRow 和 finish 的处理时间，包含用户回调，排除两次调用之间的采集等待。默认不读时钟，计时字段为零。请在 finish 后、reset 前读取本帧统计。计时本身有开销，基准示例关闭了逐行计时。结构体和构造函数已更新，使用旧版二进制库的程序须重新编译。
+
+### 逐行输入与帧尾处理
+
+采集端只能提供一行或少量行时，使用 `ComponentStream`。它与整帧接口共享连通域合并、四档统计和形状矩计算。输入为 U8 单通道，每帧尺寸固定。已有完整 Mat 时可直接调用 `scanComponents`，局部阈值可从 Mat 回读邻近行，省去下述环形缓冲区。
+
+```cpp
+mycv::Size size{640, 480};
+mycv::ComponentOptions options;
+options.mode = mycv::ComponentMode::Centroid;
+options.threshold = 127;
+std::vector<uint8_t> buffer(mycv::componentStreamWorkspaceBytes(size, options));
+mycv::Workspace workspace(buffer.data(), buffer.size());
+std::size_t pixels = 0;
+auto count = [](const mycv::ComponentStats &s, void *user) {
+    *static_cast<std::size_t *>(user) += s.pixels;
+};
+mycv::ComponentStream stream(size, workspace, count, &pixels, options);
+for (int y = 0; y < size.height; ++y) {
+    // 示例从现有图像读取。接入采集端时可换成刚收到的一行。
+    stream.pushRow(gray.ptr(y), size.width);
+}
+stream.finish();
+```
+
+- 按从上到下的顺序提交恰好 height 行。每次只读取前 width 字节，调用返回即可覆写该行。工作区、底层缓冲区和回调上下文必须覆盖流的整个生命周期，工作区由该流独占。
+- 检测到分量闭合时同步回调，最后一行仍活跃的分量由 `finish()` 输出。局部阈值等待最多 r 行后续数据，最后一次 `pushRow` 会集中处理剩余的截短窗口。回调中不要重入同一流，也不要保存统计对象的引用。
+- 下一帧开始前调用 `reset()`，并自行清空回调收集的结果。丢帧时也可直接重置，已经发出的回调无法撤回。回调抛出异常后需重置或销毁流。行数不足时 `finish()` 抛出异常，可继续补交剩余行。
+- 固定阈值不保存原始像素行。半径 r 大于零时，额外保存 W 个 32 位列和、min(H, 2r+1) 行原始像素。窗口覆盖整幅图时可能缓存全部像素。按尺寸和配置调用 `componentStreamWorkspaceBytes`，它包含扫描器状态和对齐余量，整帧接口的容量查询不适用于逐行输入。
+
+[两帧示例](../samples/component_stream.cpp) 只维护一条 640 字节的输入行。桌面 Release，640×480、8 连通、Centroid 模式下的实测如下。工作区峰值不含输入行和回调输出。
+
+| 模式 | 首个分量输出时已收到的行数 | 工作区峰值 | 工作区堆分配 |
+|---|---:|---:|---:|
+| 固定阈值 | 23 | 25,832 B | 0 |
+| 局部半径 16 | 39 | 49,512 B | 0 |
+
+```bash
+cmake --build build --target sample_component_stream
+./build/sample_component_stream
+```
+
+### 逐行几何标记检测
+
+`detectGeometricMarkers` 从 U8C1 灰度图直接识别分离、完整、近正视的实心圆、正方形和等边三角形。返回类别、整数外接框、前景像素数、像素质心和形状质量分。坐标相对传入图像或 ROI 的左上角，结果按分量结束顺序输出，顺序不能作为跨帧 ID。
+
+```cpp
+mycv::MarkerOptions options;
+options.localRadius = 100; // 设为 0 使用固定阈值
+options.minContrast = 24;
+std::vector<uint8_t> buffer(mycv::markerWorkspaceBytes(frame.cols, options));
+mycv::Workspace scratch(buffer.data(), buffer.size());
+std::vector<mycv::GeometricMarker> markers;
+markers.reserve(16);
+// 每帧复用上述对象。buffer 的地址必须保持不变。
+mycv::detectGeometricMarkers(frame, markers, scratch, options);
+```
+
+**阈值选择**。默认 `localRadius = 0`，选取灰度大于 `threshold` 的像素，暗前景模式选取小于等于阈值的像素。半径 r 在 1 到 32767 之间时忽略固定阈值，改用边长 2r+1 的正方形窗口，超出图像的部分不参与均值。亮前景要求像素灰度减局部均值严格大于 `minContrast`，暗前景则反向相减。窗口应覆盖标记周围的背景。窗口过小可能让实心标记中心消失，过大则难以跟随局部光照变化。对比度门限过小容易引入噪声。
+
+**检测流程**。检测器通过 `scanComponents` 的 8 连通回调直接分类，跳过触边分量。局部模式用每列一个 32 位整数维护纵向窗口和，横向滑动时用 64 位整数累计，直接生成前景区间。按 8 连通合并相邻行的区间，每段利用整数幂求和公式累计复矩。分量结束后检查面积和边界，再按二阶矩、三阶和四阶中心复矩的模区分形状。沿用像素质心和面积归一化的思路，省去整帧二值图、访问表和轮廓点集。复杂纹理会产生更多短区间，耗时随之增加。
+
+**内存**。宽度为 W 时每行至多有 ceil(W/2) 个前景段。工作区保存相邻两行的区间。旧分量和本行新建分量共享 ceil(W/2) 个槽位，因为两者的代表像素横坐标至少间隔 2。局部模式另需 4W 字节列和。空间 O(W)，与图像高度和窗口半径无关。用 `markerWorkspaceBytes(width, options)` 计算含对齐余量的容量。单参数版本只计算固定模式，切换到局部模式前须核对容量。输出向量单独计费，检出数超过预留容量时会扩容。
+
+**适用范围**。接触任一图像边界的分量被跳过，彼此接触的图形会合并。判定阈值来自合成图，形状相近的其他多边形也可能通过。固定灰度阈值要求前景和背景可分。强透视、局部遮挡、模糊和真实光照变化仍需验证。
+
+[合成样例](../samples/markers.cpp) 可在 Release 构建中运行。
+
+```bash
+cmake --build build --target sample_markers
+./build/sample_markers
+```
+
+桌面 Release 样例每组 120 帧，每帧 640×480，含三类标记各一个、一个长条和一个小方块。标记半径 15–71 px，改变旋转和亚像素位置。渐变组叠加水平与垂直亮度梯度、±7 灰度的均匀噪声，前景比背景亮 85。两种阈值模式使用相同随机种子和相同图像。类别正确且中心误差不超过 1 px 才算命中，每个真值只计一次。
+
+| 场景 | 参数 | 命中 | 额外检出 | P50 / P95 (ms) | 工作区峰值 |
+|---|---|---:|---:|---:|---:|
+| 均匀背景 | 固定 127 | 360/360 | 0 | 0.102 / 0.111 | 48,640 B |
+| 渐变与噪声 | 固定 127 | 124/360 | 0 | 0.304 / 0.337 | 48,640 B |
+| 渐变与噪声 | 半径 100、对比度 24 | 360/360 | 0 | 0.417 / 0.435 | 51,200 B |
+
+三组工作区堆分配均为 0 次。仅计检测耗时，图像生成、输出预分配和评价另计。实测为一次桌面运行，未覆盖真实相机曝光、阴影和纹理背景。
+
+**分阶段对照**。同一 [sample_markers](../samples/markers.cpp) 还用预分配的 32 位积分图计算相同的局部阈值，写入整帧掩膜后复用同一分类器。计时包括积分图、二值化和检测。此对照只比较两种阈值处理流程。下表按实际使用的工作区和额外图像数据计算，不含两条路径共用的输入、输出及容器开销。
+
+| 路径 | 命中 | P50 / P95 (ms) | 临时存储 |
+|---|---|---|---:|
+| 逐行列和 | 360/360 | 0.417 / 0.435 | 51,200 B |
+| 积分图、掩膜、检测 | 360/360 | 0.484 / 0.502 | 1,589,124 B |
+
+### 颜色与几何联合筛选
+
+`ComponentOptions` 和 `ColorMarkerOptions` 的 `requiredPixel` 默认值为 `{-1,-1}`。指定图内坐标后，只输出实际包含该像素的连通域，点击外接框内的背景不会命中。
+
+```cpp
+mycv::ColorMarkerOptions o;
+o.range = {170, 10, 100, 255, 80, 255};
+o.lighting = {16, 20, 0};
+o.shape = mycv::MarkerShape::Circle;
+o.maxPixels = 1200;
+o.maxAspect = 1.05;
+o.circleAnisotropyLimit = .013;
+auto markers = mycv::detectColorMarkers(bgr, o);
+```
+
+输入为 U8C3 BGR。默认 HSV 范围覆盖所有颜色，使用时需设置目标范围。每行完成颜色筛选后直接交给 8 连通扫描器。过滤触边分量，按像素数、外接框长短边比、形状矩和质量筛选。未指定 shape 时接受圆、正方形和等边三角形。圆形方向差异上限默认 0.012，调整后也会影响质量评分。
+
+```bash
+cmake --build build --target sample_color_markers
+./build/sample_color_markers
+```
+
+[合成实验](../samples/color_markers.cpp)共 120 帧，320×240，水平亮度增益 15%–100%。96 帧含半径 10–18 像素的移动红圆。每帧另有红方块、长条、大圆、近圆椭圆和蓝圆。12 个目标缺席帧另放同尺寸范围的红圆。中心误差不超过 2 像素计为命中，每帧最多匹配一次。
+
+| 逐步增加筛选条件 | 命中 | 误检 | 漏检 |
+|---|---:|---:|---:|
+| 颜色、至少 100 像素、排除触边 | 96 | 492 | 0 |
+| 圆形、至多 1200 像素、长短边比 ≤ 1.2 | 85 | 132 | 11 |
+| 圆形方向差异上限改为 0.013 | 96 | 132 | 0 |
+| 长短边比收紧至 1.05 | 96 | 12 | 0 |
+
+半径 10 的栅格圆方向差异约 0.01234。上述参数在这批合成图上调选，斜视或形变时过严的长短边比可能导致漏检。剩余 12 次误检均来自同色同形红圆，单帧筛选缺少目标身份信息。
+
+最后一组桌面 Release 检测 P95 为 0.412 ms。使用 `colorMarkerWorkspaceBytes(size, o)` 预留 24,916 B，固定工作区峰值 24,888 B，含一行 320 B 掩膜，不含输入和输出向量。可用 `detectColorMarkers(bgr, out, workspace, o)` 跨帧复用缓冲。
+
+### 颜色标记连续跟踪
+
+[MarkerTracker](../include/mycv/video/marker_tracker.hpp) 跟踪一个指定形状的目标。沿用上节的检测参数 `o`，启动时提供一次大致中心。跟踪器和检测工作区均在帧循环外创建。
+
+```cpp
+mycv::MarkerTracker tracker(mycv::MarkerShape::Circle, {40, 60});
+std::vector<mycv::GeometricMarker> candidates;
+mycv::Workspace workspace;
+// 每帧执行，包括无候选的帧
+mycv::detectColorMarkers(bgr, candidates, workspace, o);
+auto observation = tracker.update(candidates);
+if (observation.marker) {
+    auto center = observation.marker->center;
+    // 使用本帧实际检测到的中心
+}
+```
+
+每帧输入同一坐标系、同一颜色范围下的候选集。初始中心只用于首次搜索。第二次命中后，根据最近两次观测的位移和间隔帧数估计速度，匀速外推到当前帧。默认在预测中心 24 像素内选择同形状的最近候选。若前两名距离相差不足 2 像素或完全同分，拒绝关联。关联只扫描候选一次，不保存图像。
+
+- 首次命中及连续命中返回 `Tracking`。等待首次命中、无匹配或有歧义时返回 `Lost`，不输出预测位置。
+- 锁定后连续缺失不超过 5 帧，再次匹配的首帧返回 `Reacquired`。第 6 帧仍未匹配时 `expired()` 为真，需调用 `reset(seed)` 重新指定搜索中心。首次命中前不计超时。
+- 以上参数可通过构造函数第三个参数 `MarkerTrackerOptions{24, 2, 5}` 调整。假设帧间隔相等。切换视频或坐标系时重新初始化。
+
+运行上节的 `sample_color_markers` 即可复现。首帧只有远处的干扰圆，跟踪器从第 2 帧开始锁定。120 帧中 96 个可见目标全部命中，单帧筛选的 12 次误检降至 0。24 帧无位置输出，含首帧等待和 23 次单帧缺失。23 次均在目标重新可见的首帧恢复。桌面 Release 检测加关联 P95 为 0.369 ms，不含造图和评分。
+
+该序列的干扰圆在搜索半径外。若遮挡期间有唯一的同色同形干扰进入预测位置，仍可能切换身份。[近距离交叉实验](benchmarks/memory.md#同色圆交叉与遮挡)记录了不同搜索半径下的误认与恢复。急转弯和不等帧间隔仍需验证。
+
+### 标记视频回放与逐帧评分
+
+[回放程序](../samples/marker_replay.cpp)需启用 FFmpeg。输入视频和启动中心的像素坐标，标准输出为逐帧 CSV，标准错误输出汇总。只在退出码为 0 时使用整份结果，后续标注或解码错误会留下部分 CSV。
+
+```bash
+cmake --build build --target sample_marker_replay
+build/sample_marker_replay clip.mkv 30 70 > trace.csv
+build/sample_marker_replay clip.mkv 30 70 labels.txt 2 > scored.csv
+```
+
+每个解码帧对应一行空格分隔的标注，依次为零起点帧号、中心 x、中心 y。坐标原点在左上角，允许小数，完全遮挡或离场填 `-1 -1`。无表头。示例前三帧如下。
+
+```text
+0 30 70
+1 33 70
+2 -1 -1
+```
+
+检测红色实心圆，面积至少 100 像素，无面积上限。使用 16 像素分块补偿、0.013 圆形方向差异上限和默认跟踪参数。启动中心独立提供，标注只参与评分。跟踪超时后保持 expired，直到回放结束。不同镜头请分段回放。
+
+- 未提供标注时仅记录候选数、跟踪状态、输出中心及检测加关联耗时。P95 含首帧，排除解码、评分和 CSV 写入。工作区峰值不含候选向量及耗时记录。
+- 目标可见时，误差在容差以内计 hit，超出计 wrong，无输出计 miss。容差默认 2 像素。目标缺席时分别计 false_alarm 和 silent。
+- 首次可见之后，每次从缺席转为可见计一次返回。在该可见区间首次命中计恢复，首帧命中延迟为 0。平均延迟只统计成功恢复的区间。该指标按真值计算，与跟踪器自行报告的 reacquired 分开。
+
+本机用 320×240 无损 FFV1 合成视频验证 60 帧，包含一个远处干扰圆，帧 10–12 和 40–41 隐藏目标。55 个可见帧全部命中，5 个隐藏帧均无输出，帧 13 和 42 恢复。另完成 634 帧无标注仿真录屏回放。两组均未验证实拍精度。
+
+采集时建议分别录制渐变光照、强反光、快速转向、短时遮挡和同色交叉，保留原始帧序。将调参片段与验收片段分开，并记录分辨率、帧率、曝光和目标直径，便于解释误差。
+
+### 标记质量与遮挡实验
+
+`GeometricMarker::quality` 范围为 [0, 1]。对径向分布、各向异性和三、四阶复矩分别计算相对理想形状的偏差，除以各自允许偏差后取最大值，用 1 减去它得到质量分。分数越低，形状越接近某项判定边界。它不表示正确识别概率，也无法判断偏差来自遮挡、透视还是像素量化。形状仍然规则的残片也可能得到高分。
+
+默认 `MarkerOptions::minQuality = 0`，保留全部通过分类的分量。设置 `options.minQuality = 0.5` 可只保留分数至少为 0.5 的结果，无需额外扫描图像。二进制使用者需重新编译，两个结构体均增加了字段。
+
+```bash
+cmake --build build --target sample_marker_quality test_markers
+./build/sample_marker_quality
+./build/tests/test_markers
+```
+
+[纹理实验](../samples/marker_quality.cpp) 在网格、正弦条纹、渐变和噪声叠加的背景上生成 120 帧。每帧含一个完整正方形、两个右侧被遮去不同宽度的正方形和一对相切圆。表中为各区域保留的检测数，遮挡比例按原边长取整。
+
+| 最低质量 | 完整正方形 | 遮去约 5% | 遮去约 20% | 相切圆区域 | 额外检出 |
+|---|---:|---:|---:|---:|---:|
+| 0 | 120 | 120 | 0 | 0 | 0 |
+| 0.25 | 120 | 64 | 0 | 0 | 0 |
+| 0.5 | 120 | 0 | 0 | 0 | 0 |
+
+在另一组半径 12、20、32 px 的旋转测试中，门槛 0.5 保留了 108/108 个圆、108/108 个正方形和 105/108 个三角形。对小标记优先保留默认门槛，再按真实数据选择阈值。这些实验只评估保留和过滤效果，不涉及遮挡补全或粘连分离。
+
+### 轮廓筛选与形状描述
+
+[可运行示例](../samples/contour_stats.cpp) 先从二值图提取外轮廓，按面积排除小区域，再简化边界并计算形状描述。
+
+```bash
+cmake --build build --target sample_contour_stats
+./build/sample_contour_stats
+```
+
+1. `analyzeContour(points)` 一次遍历简单闭合轮廓，返回包含端点的整数外接框、连续面积、闭合周长、面积质心与严格凸性。额外空间为 O(1)。零面积时忽略质心。可用 `arcLength(points, false)` 单独计算开放折线长度。
+2. `approxPolyDP(points, polygon, epsilon, closed, workspace)` 按点到线段的距离简化，容差与坐标同单位。开放曲线保留两端，闭合曲线保留起点，不重复终点。闭合起点会影响结果，容差过大可能只剩一个点。最坏耗时 O(n²)。`isContourConvex` 对连续共线边返回 false，密集采样的矩形宜先简化再判凸。
+3. `pointPolygonTest(points, p)` 按奇偶规则返回内部 +1、边界 0、外部 −1。第三参数为 true 时返回带同样符号的最近边界距离。要求输入非空。
+4. `shapeMoments(input, m)` 两遍计算二、三阶归一化中心矩。轮廓按连续多边形积分，U8C1 掩膜按非零像素中心等权累加，空前景或零面积返回 false。两者对小图形的结果存在采样差异。`huMoments(m)` 返回七个 Hu 不变量，镜像时第七项变号。简化可能改变矩，需要原始形状时直接使用原轮廓。
+
+**内存预算**。简化用非递归端点栈。对齐的工作区准备 n 个 `std::size_t`，另为独立输出向量提前 `reserve(n)`。固定工作区不足时抛出 `std::bad_alloc`。统计与形状矩不申请动态临时存储。示例在 64 位桌面上将 260 个轮廓点简化到 4 点，工作区峰值 2080 B，仅统计简化的临时空间。原图、轮廓提取及输出向量另计。
+
+### 直线与椭圆拟合
+
+`fitLine` 和 `fitEllipse` 都接受 `std::vector<Point>` 或 `std::vector<Point2f>`，可直接传入 `findContours` 的单条轮廓或亚像素坐标。以下示例使用两组独立点集。
+
+```cpp
+#include <mycv/imgproc/contours.hpp>
+#include <iostream>
+
+int main() {
+    std::vector<mycv::Point> edge{{2, 1}, {2, 4}, {2, 7}};
+    std::vector<mycv::Point2f> ring{{10, 0}, {6, 4}, {0, 5}, {-10, 0}, {0, -5}};
+    mycv::Line2d line;
+    mycv::RotatedRect ellipse;
+    if (!mycv::fitLine(edge, line) || !mycv::fitEllipse(ring, ellipse)) return 1;
+    std::cout << line.vx << ' ' << line.vy << '\n'; // 0 1
+    std::cout << ellipse.size.width << ' ' << ellipse.size.height << '\n'; // 20 10
+}
+```
+
+- 直线通过质心 `(x, y)`，单位方向为 `(vx, vy)`。至少需要两个不同点。算法最小化垂直距离平方和，主方向不唯一时失败。
+- 椭圆至少需要五个独立约束。算法平移、缩放点集后固定二次项矩阵的迹，用逐行 QR 分解最小化代数残差。宽、高是长短轴的全长，角度沿用 `minAreaRect` 的约定。近圆时长轴角度不稳定。拟合成功不代表轮廓一定是椭圆，短弧和离群点会影响结果。
+- 点数不足、退化或非椭圆解返回 `false` 并保留原输出。非有限坐标抛出异常。两种拟合耗时均为 O(n)，额外空间为 O(1)，椭圆消元使用 5×6 个 double 的工作数组。
+- `test_fitting` 在 60 个角度下分别验证五点拟合和加入 ±0.25 px 均匀噪声的 200 点拟合，并覆盖二值图轮廓、竖直线和退化输入。
+
 ## imgproc — edge：canny
 
 ```cpp
@@ -1144,7 +1646,7 @@ void checkMatch() {
 }
 ```
 
-第一幅图的点生成第二幅图的直线 `F x1`，反向使用 `EpipolarView::Second` 计算 `Fᵀ x2`。输入须为无畸变像素坐标。若使用 `undistortPoints`，其结果是归一化坐标，需按各自焦距和主点转回像素。纯旋转时没有唯一对极线，函数返回 false。点线距离只衡量垂直于直线的偏差，沿线错配也可能得到零距离。
+第一幅图的点生成第二幅图的直线 `F x1`，反向使用 `EpipolarView::Second` 计算 `Fᵀ x2`。输入须为无畸变像素坐标。可用三参数 `undistortPoints` 将各自的原始观测转换为矫正像素，并使用对应的矫正内参。纯旋转时没有唯一对极线，函数返回 false。点线距离只衡量垂直于直线的偏差，沿线错配也可能得到零距离。
 
 ### 从匹配点估计 F 和 E
 
@@ -1221,6 +1723,258 @@ if (maps.status.ptr(y)[x] == uint8_t(mycv::StereoStatus::Valid)) {
 - `Invalid` 包含窗口越界、最低代价并列、其余不一致匹配和未通过检查的零视差。两类无效输出的视差与深度均填 0。
 
 [合成测试](../tests/test_stereo.cpp) 使用深度 2 米和 8 米的随机纹理平面。无噪声及右图灰度加入 ±4 扰动时，每组 7,920 个窗口完全可见的像素都得到正确视差，最大深度误差为 0，独立上下搜索一行测得平均绝对垂直残差为 0 像素。每组 720 个遮挡像素中有 710 个未输出深度，其中分别有 421 和 424 个标为疑似遮挡。其余 10 个误匹配通过了一致性检查。该结果仅覆盖合成整数视差，真实图像中还需注意弱纹理、重复纹理、曝光差异及深度边界。
+
+## 相机与陀螺仪姿态融合
+
+[离线回放接口](../include/mycv/video/attitude.hpp)使用秒为单位的严格递增时间戳。陀螺仪给出 IMU 本体系角速度（rad/s）。视觉观测用标量在前的单位四元数表示 IMU 本体系到世界系的旋转。若 PnP 给出世界到相机的旋转，先求逆，再右乘 IMU 到相机的安装旋转。两个传感器使用相同的轴向与旋转约定。
+
+```cpp
+// gyro 为 std::vector<mycv::GyroSample>，camera 为 std::vector<mycv::AttitudeSample>
+auto offset = mycv::estimateTimeOffset(gyro, camera, .001, 50);
+if (offset) {
+    auto path = mycv::fuseAttitude(gyro, camera, *offset, .25);
+}
+```
+
+- IMU 时间等于相机时间加偏移量。示例在 ±50 ms 内按 1 ms 网格搜索，需要陀螺仪覆盖全部候选时间，至少两个视觉观测。对每个相邻视觉区间，从前一观测积分到下一时刻，将旋转残差向量除以区间时长，比较各区间的平均平方误差。最优两项差不超过 1e-14 时返回空。静止或恒定角速度通常无法确定偏移。网格边界命中时应检查搜索范围。
+- 融合以首个对齐的视觉姿态初始化，输出该时刻及其后每个 IMU 采样点。用线性插值的中点角速度在本体系积分。视觉观测落在采样点之间时拆分积分区间，按增益应用从预测到观测的相对旋转。增益 0 仅积分，1 完全采用视觉观测。最后一次观测之后继续积分至陀螺仪序列结束。
+- 上述简化接口只补偿固定时差。视觉姿态和安装外参由调用方提供。需要估计时钟漂移和零偏时可使用下文的联合标定。
+
+### 合成姿态回放
+
+```bash
+cmake --build build --target sample_attitude
+build/sample_attitude
+```
+
+[样例](../samples/attitude.cpp)生成 10 秒俯仰和偏航组合运动，陀螺仪 200 Hz，z 轴零偏 0.01 rad/s。相机 20 Hz，采样时刻与陀螺仪相差 2 ms，时间戳另设 17 ms 固定偏移。第 4 至 5 秒缺失视觉观测，其余视觉姿态无噪声。搜索得到 17 ms。对三种方法在 0.105 至 10 秒的相同 IMU 采样点上计算相对真值的旋转角误差。
+
+| 方法 | 均方根误差 | 峰值 | 末帧误差 |
+|---|---:|---:|---:|
+| 真值初始时刻，纯积分 | 3.2025° | 5.5467° | 5.5467° |
+| 未对齐，增益 0.25 | 1.3103° | 2.0721° | 1.1188° |
+| 估计时差后，增益 0.25 | 0.1770° | 0.6771° | 0.1704° |
+
+### 时钟漂移与陀螺仪零偏联合标定
+
+```cpp
+// calibrationFrames 与 subsequentFrames 共用相机时钟，不要在分段后重新归零。
+auto c = mycv::calibrateAttitude(gyro, calibrationFrames);
+if (c) {
+    auto path = mycv::fuseAttitude(gyro, subsequentFrames, *c, 0.25, 0.15);
+}
+```
+
+对相机时刻 t，`c->imuTime(t)` 返回 `t + offset + (t - reference) * drift`。reference 是标定段首帧时间，offset 单位为秒，drift 乘以一百万得到 ppm。积分前从各轴读数减去 bias（rad/s）。
+
+标定需要至少四个视觉观测、随时间变化的角速度，以及两端留有余量的陀螺仪序列。可用第三个参数传入初始时差，默认零。算法用相邻视觉区间的旋转误差除以时长，按 0.1 rad/s 的 Cauchy 尺度降低异常区间权重，通过数值雅可比迭代估计五个参数。法方程退化、试探时刻超出覆盖范围或 20 次迭代未收敛时返回空。局部拟合可能受初值和周期性运动影响。
+
+融合同样依赖可信的首帧姿态。后续视觉观测偏离预测超过最后一个参数指定的角度（弧度）时，跳过该次修正。阈值过严或长时间缺少视觉观测可能导致正常观测也被拒绝。
+
+`sample_attitude` 的第二组回放持续 60 秒。相机时间戳小于 40 秒的观测用于标定，之后的观测独立初始化融合，统一从 IMU 时间 40.2 秒起评分。视觉旋转向量各轴叠加标准差 0.001 rad 的高斯噪声，每 37 帧安排一次 0.6 rad 的异常扰动，50 至 52 秒无视觉观测。陀螺仪只加入恒定零偏。
+
+| 参数 | 设定值 | 本机估计值 |
+|---|---:|---:|
+| 首帧时差 | 17 ms | 17.033 ms |
+| 时钟漂移 | 300 ppm | 294.81 ppm |
+| 三轴零偏 (rad/s) | (0.006, −0.004, 0.010) | (0.005742, −0.004289, 0.009527) |
+
+各组均使用上述估计的首帧时差，视觉增益为 0.25。筛选组的角度阈值为 0.15 rad。
+
+| 逐步加入的修正 | 均方根误差 | 峰值 | 末帧误差 |
+|---|---:|---:|---:|
+| 仅固定时差 | 2.2785° | 9.1954° | 1.7609° |
+| 加入异常观测筛选 | 1.2026° | 1.9500° | 1.7604° |
+| 再补偿线性时钟漂移 | 0.3231° | 1.4582° | 0.2312° |
+| 再扣除三轴零偏 | 0.0416° | 0.0888° | 0.0376° |
+
+### 时间戳抖动与长时间视觉中断
+
+当中断期间累积的姿态误差超过异常筛选阈值时，正常视觉观测也会被拒绝。可以显式启用多帧确认。
+
+```cpp
+mycv::AttitudeRecovery recovery{1.0, 3, 0.03};
+auto path = mycv::fuseAttitude(gyro, camera, calibration, 0.25, 0.15, recovery);
+```
+
+相邻视觉观测在 IMU 时钟上的间隔达到 1 秒后，若偏差仍在 0.15 rad 内，照常按增益修正。若超限，计算世界系修正旋转 `R观测 × R预测ᵀ`。连续 3 帧相对于该组首帧修正的夹角均不超过 0.03 rad 时，直接采用最后一帧视觉姿态，再恢复正常融合。修正不一致时从当前帧重新计数。再次中断会清除累计次数。增益为 0 时始终只积分。省略 recovery 参数时保留原有筛选行为。
+
+直接对齐会造成姿态跳变。连续多帧一致的错误视觉定位仍可能被采纳，使用前需验证视觉定位的可靠性。该机制不估计中断期间的时变零偏。
+
+运行 `sample_attitude` 的第三组实验。40 秒合成轨迹采用 200 Hz 陀螺仪和 20 Hz 相机。对相机第 i 帧的时间戳叠加 `0.003 sin(1.7 i)` 秒扰动，z 轴陀螺仪零偏随时间增长为 `0.001 t` rad/s。中断组去掉 [10, 30) 秒的视觉观测，并在返回首帧加入 0.6 rad 滚转异常。所有组在相同的 30–40 秒 IMU 采样点上评分，包含恢复前的误差。
+
+| 条件 | 均方根误差 | 峰值 | 末帧误差 |
+|---|---:|---:|---:|
+| 无扰动 | 0.0003° | 0.0004° | 0.0004° |
+| 仅时间戳抖动 | 0.0361° | 0.0691° | 0.0288° |
+| 仅时变零偏 | 0.3467° | 0.4542° | 0.4542° |
+| 两种扰动 | 0.3526° | 0.5177° | 0.4262° |
+| 两种扰动及中断，原有筛选 | 32.3533° | 42.1231° | 42.1231° |
+| 两种扰动及中断，多帧确认 | 2.8411° | 22.7798° | 0.4262° |
+
+原有筛选在回放结束时仍未恢复。启用多帧确认后，从返回首帧的时间戳起，0.647 秒后确认连续 100 个 IMU 采样点误差低于 1°，其中包含 0.495 秒的连续采样跨度。该结果来自单一合成轨迹，尚未用实机温漂、时间戳与安装误差验证。
+
+### 在线陀螺仪零偏跟踪
+
+[GyroBiasTracker](../include/mycv/video/attitude.hpp) 用两个相邻视觉姿态之间的相对旋转作为参考。它从本体系角速度中扣除当前零偏并累积旋转，用视觉与积分的旋转差除以区间长度，近似估计剩余零偏。时间常数默认 1 秒，指数平滑权重为 `1 − exp(−dt / timeConstant)`。相对初始零偏的修正模长最多为 0.1 rad/s。
+
+实时接入时，先用 `observe()` 提交可信的初始姿态。每个 IMU 区间调用 `integrate(meanRate, dt)`，传入未扣除零偏的平均角速度和秒数。区间经过相机时刻时先拆分，在对应时刻提交通过筛选的姿态。观测被拒绝时调用 `interrupt()` 丢弃该区间。用 `bias()` 读取当前三轴估计。跟踪器只保存当前状态，不需要未来样本。
+
+批量回放可以直接启用在线跟踪。旧的 `fuseAttitude` 接口继续使用固定零偏。
+
+```cpp
+mycv::AttitudeRecovery recovery{1, 3, .03, .4};
+mycv::GyroBiasOptions options;
+auto result = mycv::fuseAdaptiveAttitude(gyro, camera, calibration, .25, .15, recovery, options);
+// result.path 为姿态序列，result.bias 为末帧三轴零偏（rad/s）。
+```
+
+回放从标定零偏开始。默认区间超过 0.25 秒、区间角速度残差超过 0.5 rad/s 时跳过更新。视觉中断、异常拒绝及多帧重新对齐期间保留估计，恢复后重新建立参考。视觉增益为零时保持纯积分。短区间内时间戳抖动会放大角速度误差，快速旋转时相对旋转的线性近似精度也会下降。
+
+下表复用上节 40 秒实验，统计最后 10 秒。中断组两种方法均启用相同的多帧恢复设置，未额外限制重置角度。
+
+| 场景 | 固定零偏 RMS | 在线零偏 RMS | 在线末帧姿态误差 | 末帧 z 轴零偏估计 |
+|---|---:|---:|---:|---:|
+| 时变零偏 | 0.3467° | 0.0102° | 0.0114° | 0.038941 rad/s |
+| 加入时间戳抖动 | 0.3526° | 0.0411° | 0.0211° | 0.043849 rad/s |
+| 再加入 20 秒视觉中断和首帧异常 | 2.8411° | 1.5553° | 0.0211° | 0.043848 rad/s |
+
+末帧 z 轴零偏真值为 0.040 rad/s。抖动下估计偏高。在线方法在视觉中断期间无法观测新增零偏，中断组恢复前的峰值误差仍达 12.5736°。
+
+### 连续错误视觉定位
+
+`AttitudeRecovery` 第四个参数 `maxRealignment` 限制多帧重新对齐的旋转角度，默认 π rad。超过上限会清除连续确认计数，不影响常规增益修正。
+
+`sample_attitude` 最后一组以 0.5 rad/s 匀速偏航，视觉中断 2 秒后连续 10 帧引入同一个世界系 0.6 rad 滚转错误。默认设置误采纳了一致的错误定位，末帧误差 34.3775°。将上限设为 0.4 rad 后该组末帧误差为 0°。上限内的一致错误仍可能被采纳，过低的上限也会阻止真实大漂移后的恢复。该实验没有验证实机视觉定位的可靠性。
+
+### 相机与 IMU 安装旋转误差
+
+PnP 输出世界到相机的位姿。若已知 IMU 到相机的安装变换，用以下接口生成融合所需的视觉观测。它只取旋转，保留原始相机时间戳。时间对齐由后续标定和融合处理。
+
+```cpp
+auto worldToCamera = mycv::RigidTransform::fromRodrigues(rvec, tvec);
+auto observation = mycv::imuAttitudeFromCamera(cameraSeconds, worldToCamera, imuToCamera);
+```
+
+记 R_AB 为 B 到 A 的旋转，W、C、I 分别代表世界、相机、IMU。观测按 `R_WI = R_CWᵀ R_CI` 计算。若手头是相机到 IMU 的外参，先调用 `inverse()`。接口需要已知安装旋转，不会从输入位姿自动估计外参。
+
+[姿态回放样例](../samples/attitude.cpp)最后一组使用固定安装欧拉角 (0.2, −0.3, 0.4) rad 生成相机位姿。每次仅在所用安装旋转右侧乘以绕 IMU 单轴的正向误差旋转。所有组使用相同的 60 秒轨迹、17 ms 时差、300 ppm 时钟漂移和初始零偏 (0.006, −0.004, 0.010) rad/s。40 秒后 z 轴零偏每秒增加 0.002 rad/s，真实时间 [45, 55) 秒无视觉观测。不加视觉噪声。
+
+相机时间小于 40 秒的观测用于标定，其余用于回放。known 直接使用真实时钟和初始零偏，fitted 使用估计值。两组均用固定零偏融合，增益 0.25，异常阈值 0.15 rad，启用默认多帧恢复。中断前 RMS 统计 IMU 时间 [40.2, 45) 秒。下表时差和漂移误差为估计值减真值，零偏误差为三轴差向量的模长。
+
+| 安装误差 | 时差误差 (ms) | 漂移误差 (ppm) | 零偏误差 (rad/s) | 中断前 RMS，known / fitted | 末帧误差，fitted |
+|---|---:|---:|---:|---:|---:|
+| 无 | −0.0004 | +0.02 | <0.000001 | 0.0563° / 0.0563° | 0.7126° |
+| X 0.5° | +0.0887 | −1.79 | 0.000090 | 0.4913° / 0.4914° | 0.8813° |
+| Y 0.5° | +0.0039 | −0.69 | 0.000111 | 0.4922° / 0.4925° | 0.8430° |
+| Z 0.5° | +0.0016 | +0.01 | 0.000133 | 0.5479° / 0.5479° | 1.2105° |
+| X 2° | +0.3642 | −7.94 | 0.000363 | 1.9528° / 1.9530° | 2.0833° |
+| Y 2° | +0.0254 | −2.85 | 0.000412 | 1.9559° / 1.9567° | 2.0278° |
+| Z 2° | +0.0081 | −0.04 | 0.000509 | 2.0432° / 2.0432° | 2.7052° |
+| X 5° | — | — | — | 4.8801° / 标定失败 | — |
+| Y 5° | — | — | — | 4.8877° / 标定失败 | — |
+| Z 5° | +0.0200 | −0.01 | 0.001169 | 5.0348° / 5.0348° | 5.6954° |
+
+从视觉重新出现的真实时刻计时，首次连续 100 个 IMU 采样点姿态误差低于 1° 视为达到恢复指标。无安装误差和各轴 0.5° 组均在 0.597 秒达标。2° 和 5° 各组能执行的回放均未达标，输出 stable_s 为 −1。达到该指标不保证后续始终低于 1°。标定失败表示没有可用的拟合参数，未对该组执行 fitted 回放。
+
+本轨迹中安装偏差即使只对时差估计产生微小影响，也可能使姿态长期偏移。轴向差异与运动轨迹有关，不能据此给出通用安装公差。
+
+### 自动估计相机与 IMU 安装旋转
+
+[calibrateMountingRotation](../include/mycv/video/attitude.hpp) 输入陀螺仪样本和按时间递增的相机位姿。每个 `CameraPoseSample` 包含相机时间（秒）和世界到相机的刚体变换，方向与 PnP 一致。所有位姿必须使用同一世界系。只使用旋转，返回的平移为零。
+
+```cpp
+// clockAndBias 为已知的 AttitudeCalibration。已同步且已扣除零偏时可省略。
+auto fit = mycv::calibrateMountingRotation(gyro, poses, clockAndBias);
+if (fit) {
+    auto observation = mycv::imuAttitudeFromCamera(
+        cameraTime, worldToCamera, fit->imuToCamera);
+}
+```
+
+已知安装旋转时可以先将视觉姿态转换到 IMU 系，再调用 `calibrateAttitude` 估计时差和零偏。反向使用上面的安装旋转标定时，需要独立给定时钟和零偏参数。两者都未知时，用下文的 `calibrateCameraImu` 直接接收原始 PnP 位姿。
+
+设 X 为 IMU 到相机的旋转。对相邻视觉帧计算 A = R_CW(i) R_CW(i+1)ᵀ，并将对应区间内的陀螺仪积分为 B。由 A = X B Xᵀ 得到旋转向量关系 a = X b。对加权矩阵 Σ w a bᵀ 做 SVD 并校正行列式，得到正旋转。先按两侧转角差加权，再按旋转向量残差更新权重，共求解五次，Cauchy 尺度为 0.01 rad。
+
+- 至少需要三帧，校正后的时间范围必须被陀螺仪覆盖。采样间隔应足够短，避免区间转角达到半周。任一侧转角小于 10⁻⁶ rad 或距 π 不足约 10⁻⁴ rad 的区间跳过。
+- 有效区间不足两个，或第二奇异值不超过第一奇异值的 10⁻⁴ 时返回空。此时应补充绕其他轴的旋转。噪声可能掩盖退化，建议用独立轨迹复核。
+- `intervals` 为参与求解的区间数。`rmsRadians` 是这些区间上 A 与 X B Xᵀ 的未加权旋转角 RMS，包含被降权的离群区间。它与安装角真值误差是不同指标。
+
+运行 `sample_attitude` 查看 fit 输出。标定采用上节前 40 秒的 798 个相机位姿和已知时钟、初始零偏。另生成 20 秒无噪声滚转和偏航组合运动，保持同一安装旋转，使用同步、无偏的 IMU 数据和估计外参进行融合。下表对比三种标定输入，独立验证轨迹保持不变。
+
+| 标定观测 | 安装角误差 | 区间残差 RMS | 独立轨迹姿态 RMS |
+|---|---:|---:|---:|
+| 无噪声 | 0.000009° | 0.000090° | 0.000042° |
+| 各轴高斯噪声，标准差 0.001 rad | 0.003640° | 0.139373° | 0.003614° |
+| 再每 37 帧加入一次 0.6 rad 异常 | 0.017184° | 8.081386° | 0.017084° |
+
+这些结果只覆盖合成数据，没有测量实际安装误差、陀螺仪噪声、滚动快门或时间标定误差的共同影响。
+
+### 相机与 IMU 联合标定
+
+[calibrateCameraImu](../include/mycv/video/attitude.hpp) 使用原始陀螺仪读数和世界到相机的 PnP 位姿，联合估计 IMU 到相机的安装旋转、首帧时差、线性时钟漂移以及三轴恒定零偏。只估计旋转，输出变换的平移置零。
+
+```cpp
+// poses 为 std::vector<mycv::CameraPoseSample>，时间单位为秒。
+auto fit = mycv::calibrateCameraImu(gyro, poses);
+if (fit) {
+    std::vector<mycv::AttitudeSample> aligned;
+    for (const auto &frame : poses)
+        aligned.push_back(mycv::imuAttitudeFromCamera(
+            frame.time, frame.worldToCamera, fit->imuToCamera));
+    auto path = mycv::fuseAttitude(gyro, aligned, fit->clockAndBias, .25, .15);
+}
+```
+
+相机时间戳保留原值，融合时应用时钟校正。后续片段沿用原时间轴。若有粗略时差，可通过第三个参数提供，符号为 IMU 时间减相机时间。默认初始时差、漂移和零偏均为零。
+
+用上节的旋转标定得到初值，再以相邻帧旋转误差除以区间时长作为残差，联合优化八个参数。安装旋转采用右乘旋转向量增量，漂移用整段累计时差表示。沿用五参数标定的 Cauchy 权重和数值雅可比。
+
+至少提供四帧，需绕多个轴变速转动，并在两端保留足够的陀螺仪数据。初值或试探时间越界、运动退化、法方程病态、20 次迭代未收敛时返回空。时间戳不递增等非法输入会抛异常。它是局部优化，周期运动和较大的初始时差可能导致错误收敛。
+
+运行 `sample_attitude`，查看 joint 行。沿用上节的 798 个标定姿态和三组噪声条件，不向求解器提供真值参数。独立验证轨迹为 20 秒滚转和偏航组合运动，IMU 时间为 60–80 秒，沿用标定时的真实时差 17 ms、漂移 300 ppm 和恒定零偏 (0.006, −0.004, 0.010) rad/s。用估计结果对齐和融合，在 60.2–80 秒统计旋转角 RMS。时差和漂移误差保留符号，零偏误差为三轴差向量的模长。
+
+| 标定观测 | 安装角误差 | 时差误差 (ms) | 漂移误差 (ppm) | 零偏误差 (rad/s) | 独立轨迹 RMS |
+|---|---:|---:|---:|---:|---:|
+| 无噪声 | 0.000008° | −0.00041 | +0.020 | 0.0000003 | 0.000085° |
+| 视觉高斯噪声 | 0.007750° | −0.03425 | −1.717 | 0.0003143 | 0.008718° |
+| 再加入离群观测 | 0.017576° | −0.05851 | −3.838 | 0.0003379 | 0.020693° |
+
+独立验证段没有额外叠加随机噪声。上述数字反映标定误差在该合成轨迹上的影响，实机时间戳抖动、温漂和观测噪声仍需另测。
+
+### 大时差搜索与周期运动歧义
+
+初始时差未知或从零开始的局部求解未收敛时，可调用 [searchCameraImu](../include/mycv/video/attitude.hpp)。输入与 `calibrateCameraImu` 相同，仍需多轴变速运动。
+
+```cpp
+mycv::CameraImuSearchOptions options;
+options.center = 0;           // IMU 时间减相机时间，秒
+options.stepSeconds = 0.02;
+options.steps = 75;           // 中心两侧各 75 步
+auto result = mycv::searchCameraImu(gyro, poses, options);
+if (result.status == mycv::CameraImuSearchStatus::Success) {
+    auto calibration = *result.fit;
+    // 使用 calibration.imuToCamera 和 calibration.clockAndBias
+}
+```
+
+默认网格为 ±1.5 秒，共 151 个点。每个点都要求陀螺仪覆盖整段相机观测，缺少覆盖的点跳过。粗搜索比较相邻帧旋转角与陀螺仪积分转角，无需预先知道安装旋转。对得分最好的至多 8 个局部极小值分别执行八参数联合标定，按完整三轴角速度残差的平均 Cauchy 代价排序。
+
+- `Success` 表示在精化成功的候选中未发现相近的竞争解。搜索范围、网格间距和候选数量有限，不能保证全局唯一。
+- `Ambiguous` 表示至少有一个候选与最佳时差相隔不小于一个网格步长，代价不超过最佳代价的 1.05 倍加 1e−10。此时不返回标定参数。建议加入不重复的变速运动，或用已知硬件时差缩小范围。
+- `NoFit` 表示没有范围内的可用解。检查 IMU 两端余量、时间单位和运动激励。无效参数或乱序时间戳仍抛出异常。
+
+仅当实际曝光等间隔且序列没有丢帧时，才适合设置 `options.uniformCameraRate = true`。它在标定阶段按帧序号对时间戳做线性拟合，不修改原始输入。返回参数的 reference 仍为原始首帧时间。变帧率或存在丢帧时保留默认值 false。此选项不会消除后续融合输入本身的时间戳抖动。
+
+`sample_attitude` 末尾使用 24 秒、200 Hz 的陀螺仪序列和 401 个 20 Hz 相机位姿。实际漂移为 200 ppm。非周期组的滚转相位含二次项，周期组每 2 秒重复运动。抖动为第 i 帧时间戳上叠加的 3 sin(1.7 i) ms。以下为合成结果，时差和漂移误差保留符号。
+
+| 真值时差与输入条件 | 方法 | 时差误差 (ms) | 漂移误差 (ppm) | 安装角误差 |
+|---|---|---:|---:|---:|
+| +837 ms，无抖动 | 默认搜索 | −0.0006 | +0.045 | 0.00005° |
+| −837 ms，有抖动 | 默认搜索 | −0.1547 | +18.351 | 0.00439° |
+| −837 ms，有抖动 | 搜索并拟合等间隔时间戳 | −0.0076 | +0.086 | 0.00005° |
+
+这两组非周期序列从零时差直接调用局部求解均未收敛。周期组真实时差为 +837 ms，−1163 ms 与之相差一个完整周期且也在搜索范围内。两种搜索模式均返回 `Ambiguous`。
 
 ## 单目视觉里程计
 
@@ -1315,7 +2069,7 @@ if (peak.bounds.width > 0) {
 
 NCC 遇到全零模板或全零窗口、ZNCC 遇到常量模板或常量窗口时，响应为 NaN。全部位置无效时，返回空矩形和 NaN 分数。有效候选仍需按场景校准接受阈值。
 
-四种方法均可调用 `matchTemplatePyramid`。它仅返回最佳候选，默认最多降采样 1 次，局部半径为 3 像素。每次降采样后模板两边至少保留 8 像素。粗层坐标乘 2 后限制到合法范围，每个方向最多检查 7 个位置。没有有效候选时回退到整层搜索。需要完整响应图或保证全局最优时使用 `matchTemplate`。不同层数的速度和误差见[实验记录](matching-tracking.md#归一化相关实验)。
+四种方法均可调用 `matchTemplatePyramid`。它仅返回最佳候选，默认最多降采样 1 次，局部半径为 3 像素。每次降采样后模板两边至少保留 8 像素。粗层坐标乘 2 后限制到合法范围，每个方向最多检查 7 个位置。没有有效候选时回退到整层搜索。需要完整响应图时使用 `matchTemplate`。只需要精确全局最优位置和分数时可用 `matchTemplatePeak`，它按相同顺序比较所有候选，省去 F64C1 响应图。金字塔搜索各层和重捕获子块确认也复用该接口。不同层数的速度和误差见[实验记录](matching-tracking.md#归一化相关实验)。
 
 ### 边缘形状匹配
 
@@ -1366,4 +2120,70 @@ if (model.match(gray, hit)) {
 cmake --build build/match --target sample_planar test_planar
 ctest --test-dir build/match -R test_planar --output-on-failure
 ./build/match/sample_planar
+```
+
+### 单目标连续跟踪
+
+[TargetTracker](../include/mycv/video/target_tracker.hpp) 接收同尺寸 U8C1 帧。首帧使用目标矩形初始化，后续输出中心和旋转后的四角。调用方可以复用输入 Mat。
+
+```cpp
+mycv::TargetTracker tracker;
+if (tracker.initialize(firstGray, targetRect)) {
+    mycv::TargetTrack hit{};
+    for (const auto &gray : followingFrames) {
+        if (!tracker.update(gray, hit)) continue;
+        // hit.center、hit.corners 和 hit.inliers 只在本次成功时有效。
+    }
+}
+```
+
+初始框需覆盖有纹理且运动一致的目标。选点时向内收缩 7 像素，最多保留 100 点。每帧用 15×15 窗口和最多一次降采样执行双向 LK。过滤窗口平均绝对灰度差超过 25 或往返误差超过 1 像素的点，再从初始点到当前点用 RANSAC 拟合平移、旋转和等比缩放，内点阈值为 2 像素。
+
+至少保留 6 个内点且不少于上一成功帧点数的一半。内点在初始框两个方向上的跨度均须达到对应边长的四分之一。角点顺序为初始框的左上、右上、右下、左下像素中心，投影后可能超出画面。中心离开画面时返回 false。
+
+初始化或更新返回 false 时保留最后一次成功的状态。更新失败时输出不变，当前帧不要使用旧框。下一帧可重试，长时间离场或剩余点过少时需要重新定位并调用 initialize。当前版本不补点、不做全图重捕获。
+
+[示例](../samples/tracker.cpp) 自动生成纹理目标往返运动和局部遮挡。普通示例无需 OpenCV，另有[可选算法对照](matching-tracking.md#连续跟踪实验)。
+
+```sh
+cmake --build build/match --target sample_tracker test_target_tracker
+ctest --test-dir build/match -R test_target_tracker --output-on-failure
+./build/match/sample_tracker
+```
+
+### 失锁重捕获与多目标追踪
+
+[MultiTargetTracker](../include/mycv/video/multi_tracker.hpp) 用调用者指定的整数 ID 注册多个目标。首次注册时用矩形初始化 LK 并复制初始外观。图像必须是尺寸一致的 U8C1 帧。每帧先更新已有目标，再注册本帧的新目标。
+
+```cpp
+mycv::MultiTargetTracker manager;
+if (manager.add(7, firstGray, firstBox) && manager.add(42, firstGray, secondBox)) {
+    for (const auto &gray : followingFrames) {
+        for (const auto &obs : manager.update(gray)) {
+            if (!obs.track) continue;
+            // obs.id 保持不变，obs.track->center 和 corners 对应当前帧。
+        }
+    }
+    manager.remove(7);
+}
+```
+
+重复 ID 或初始特征不足时 add 返回 false。update 按 ID 升序为每个目标返回一项。目标离场不会自动删除，使用 remove 结束该 ID 的跟踪。
+
+| 状态 | 位置输出 | 判定 |
+|---|---|---|
+| Tracking | 当前中心和四角 | 双向 LK 和 RANSAC 成功，按四角映射采样的 ZNCC 至少为 0.65 |
+| Lost | 空 | 当前观测未通过验证或与其他目标发生无法消解的冲突 |
+| Reacquired | 当前中心和四角，inliers 为 0 | 重新检测并成功初始化，下一帧恢复 LK |
+
+首次失锁时在最后确认中心附近搜索，窗口约为初始框宽高的三倍。若失败，下一帧开始全图搜索。候选须满足 ZNCC 至少 0.8，且四个子块中至少三个在偏差每轴不超过 1 像素的位置取得至少 0.7 的局部相关分数。
+
+两个候选中心距离小于较小框对角线的 20% 时视为冲突。分数差超过 0.05 才优先确认高分目标，否则双方都不输出位置。当前版本冻结初始外观，重捕获只搜索原始尺度和方向。明显旋转、尺度变化或同一外观的多个实例仍可能导致漏检和身份混淆。每个 ID 独立保存两帧金字塔，内存随目标数增加。
+
+运行[双目标离场示例](../samples/multi_tracker.cpp)与[交叉遮挡测试](matching-tracking.md#失锁与重捕获实验)。
+
+```sh
+cmake --build build/match --target sample_multi_tracker test_multi_tracker
+ctest --test-dir build/match -R test_multi_tracker --output-on-failure
+./build/match/sample_multi_tracker
 ```

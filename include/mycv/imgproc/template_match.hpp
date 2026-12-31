@@ -20,6 +20,9 @@ struct TemplatePeak {
     double score;
 };
 
+// 精确搜索，与 matchTemplate 同分同位置，省去整幅响应图。
+TemplatePeak matchTemplatePeak(const Mat &image, const Mat &pattern, TemplateMetric metric);
+
 // 近似搜索，只返回原图上的最佳候选。maxLevel 为最多降采样次数，0 表示全图搜索。
 // 每层在上一层候选映射位置附近搜索，radius 为每侧搜索半径。
 TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, TemplateMetric metric,

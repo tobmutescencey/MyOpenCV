@@ -183,7 +183,29 @@ static void testJpeg() {
 }
 #endif
 
+static void testHsv() {
+    auto image = makeRandomBGR(480, 640, 2027);
+    auto hsv = mycv::cvtColor(image, mycv::COLOR_BGR2HSV);
+    cv::Mat reference, mask;
+    cv::cvtColor(cvView(image), reference, cv::COLOR_BGR2HSV);
+    int dh = 0, ds = 0, dv = 0;
+    for (int y = 0; y < image.rows; ++y) {
+        auto a = hsv.ptr(y), b = reference.ptr(y);
+        for (int x = 0; x < image.cols; ++x, a += 3, b += 3) {
+            int d = std::abs(a[0] - b[0]);
+            dh = std::max(dh, std::min(d, 180 - d));
+            ds = std::max(ds, std::abs(a[1] - b[1]));
+            dv = std::max(dv, std::abs(a[2] - b[2]));
+        }
+    }
+    std::printf("HSV max diff: %d %d %d\n", dh, ds, dv);
+    CHECK(dh <= 1 && ds <= 1 && dv == 0);
+    cv::inRange(cvView(hsv), cv::Scalar(32, 88, 44), cv::Scalar(87, 235, 255), mask);
+    CHECK(maxDiff(mycv::inRange(hsv, {32, 88, 44}, {87, 235, 255}), mask) == 0);
+}
+
 int main() {
+    testHsv();
     auto sample = makeRandomBGR(2, 3, 42);
     CHECK_THROWS(maxDiff(sample, cv::Mat(3, 2, CV_8UC3)));
     CHECK_THROWS(maxDiff(sample, cv::Mat(2, 3, CV_8UC1)));

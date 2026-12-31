@@ -9,6 +9,9 @@
 #if defined(MYCV_SIMD) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 #define MYCV_HAVE_AVX2
 #include <immintrin.h>
+#elif defined(MYCV_SIMD) && defined(__aarch64__) && defined(__ARM_NEON)
+#define MYCV_HAVE_NEON
+#include "row_neon.hpp"
 #endif
 
 namespace mycv::detail {
@@ -106,10 +109,25 @@ int gradientAvx2(const uint8_t *top, const uint8_t *mid, const uint8_t *bottom,
 #endif
 } // namespace
 
+RowBackend nativeRowBackend() noexcept {
+#ifdef MYCV_HAVE_AVX2
+    if (__builtin_cpu_supports("avx2")) return RowBackend::AVX2;
+#elif defined(MYCV_HAVE_NEON)
+    return RowBackend::NEON;
+#endif
+    return RowBackend::Scalar;
+}
+
 void grayRow(const uint8_t *src, uint8_t *dst, int width) {
+    grayRow(src, dst, width, nativeRowBackend() != RowBackend::Scalar);
+}
+
+void grayRow(const uint8_t *src, uint8_t *dst, int width, [[maybe_unused]] bool accelerated) {
     int first = 0;
 #ifdef MYCV_HAVE_AVX2
-    if (width >= 16 && __builtin_cpu_supports("avx2")) first = grayAvx2(src, dst, width);
+    if (accelerated && width >= 16) first = grayAvx2(src, dst, width);
+#elif defined(MYCV_HAVE_NEON)
+    if (accelerated && width >= 8) first = grayNeon(src, dst, width);
 #endif
     grayRowScalar(src + std::size_t(first) * 3, dst + first, width - first);
 }
@@ -117,11 +135,8 @@ void grayRow(const uint8_t *src, uint8_t *dst, int width) {
 namespace {
 // 单向与双向共用边界映射和标量尾部。
 template <Axis axis, class D>
-void sobelRow(const Mat &src, int y, D *ox, D *oy, BorderType border) {
-    const int W = src.cols;
-    auto rm = src.ptr(borderInterpolate(y - 1, src.rows, border));
-    auto r0 = src.ptr(y);
-    auto rp = src.ptr(borderInterpolate(y + 1, src.rows, border));
+void sobelRows(const uint8_t *rm, const uint8_t *r0, const uint8_t *rp, int W,
+               D *ox, D *oy, BorderType border, [[maybe_unused]] bool accelerated) {
     auto convert = [](int g) -> D {
         if constexpr (std::is_same_v<D, uint8_t>) return std::clamp(g, 0, 255);
         return g;
@@ -134,8 +149,13 @@ void sobelRow(const Mat &src, int y, D *ox, D *oy, BorderType border) {
     pixel(0, borderInterpolate(-1, W, border), borderInterpolate(1, W, border));
     int first = 1;
 #ifdef MYCV_HAVE_AVX2
-    if (W >= 18 && __builtin_cpu_supports("avx2"))
+    if (W >= 18 && accelerated)
         first = gradientAvx2<axis>(rm, r0, rp, ox, oy, W);
+#elif defined(MYCV_HAVE_NEON)
+    if constexpr (std::is_same_v<D, uint8_t> && axis != Axis::Both) {
+        if (accelerated && W >= 10)
+            first = sobelNeon<axis == Axis::X>(rm, r0, rp, axis == Axis::X ? ox : oy, W);
+    }
 #endif
 #ifdef _OPENMP
 #pragma omp simd
@@ -144,7 +164,22 @@ void sobelRow(const Mat &src, int y, D *ox, D *oy, BorderType border) {
         pixel(x, x - 1, x + 1);
     if (W > 1) pixel(W - 1, W - 2, borderInterpolate(W, W, border));
 }
+
+template <Axis axis, class D>
+void sobelRow(const Mat &src, int y, D *ox, D *oy, BorderType border) {
+    sobelRows<axis>(src.ptr(borderInterpolate(y - 1, src.rows, border)), src.ptr(y),
+                    src.ptr(borderInterpolate(y + 1, src.rows, border)), src.cols, ox, oy, border,
+                    nativeRowBackend() != RowBackend::Scalar);
+}
 } // namespace
+
+void sobelWindow(const uint8_t *top, const uint8_t *mid, const uint8_t *bottom, int width,
+                 bool horizontal, uint8_t *dst, bool accelerated) {
+    if (horizontal)
+        sobelRows<Axis::X, uint8_t>(top, mid, bottom, width, dst, nullptr, BORDER_REFLECT_101, accelerated);
+    else
+        sobelRows<Axis::Y, uint8_t>(top, mid, bottom, width, nullptr, dst, BORDER_REFLECT_101, accelerated);
+}
 
 void gradientRow(const Mat &src, int y, int16_t *ox, int16_t *oy, BorderType border) {
     sobelRow<Axis::Both>(src, y, ox, oy, border);

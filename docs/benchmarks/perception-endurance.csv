@@ -1,0 +1,5 @@
+case,size,start_bytes,peak_bytes,end_bytes,above_start,allocations,requested_bytes,mat_start,mat_peak,mat_allocations
+color_continuous,192x120,93844,93844,93844,0,0,0,77184,77184,0
+color_recovery,192x120,93844,93844,93844,0,0,0,77184,77184,0
+texture_continuous,192x120,165998,165998,165998,0,0,0,160512,160512,0
+texture_recovery,192x120,165998,176334,165998,10336,1536,1148672,160512,166944,192

@@ -1,5 +1,6 @@
 #pragma once
 #include <mycv/core/mat.hpp>
+#include <cstddef>
 #include <vector>
 
 namespace mycv {
@@ -17,6 +18,12 @@ std::vector<Point2f> projectPoints(const std::vector<Point3f> &points, Vec3d rve
 // 点去畸变输出归一化相机坐标。图像去畸变保持原内参和尺寸。
 std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points, const CameraModel &camera);
 void initUndistortMap(const CameraModel &camera, Size size, Mat &mapX, Mat &mapY);
+// 指定输出针孔相机时，点返回矫正图像的像素坐标。output 的畸变系数必须为零。
+// size 为输出图像尺寸，映射表从输出像素指向原图采样位置。
+std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points, const CameraModel &camera,
+                                     const CameraModel &output);
+void initUndistortMap(const CameraModel &camera, const CameraModel &output, Size size,
+                      Mat &mapX, Mat &mapY);
 Mat undistort(const Mat &src, const CameraModel &camera);
 void undistort(const Mat &src, Mat &dst, const CameraModel &camera);
 
@@ -47,4 +54,19 @@ struct CalibrationResult {
 // 张正友平面标定。至少三幅不同倾角的完整棋盘，squareSize 决定平移向量单位。
 bool calibrateCamera(const std::vector<std::vector<Point2f>> &views, Size imageSize, Size pattern,
                      double squareSize, CalibrationResult &result);
+
+struct ReprojectionStats {
+    std::size_t count = 0;
+    double rms = 0, maxError = 0; // 像素。count 为零时无有效统计。
+};
+
+struct CalibrationEvaluation {
+    ReprojectionStats overall, center, edge;
+    std::vector<ReprojectionStats> perView;
+};
+
+// 固定内参和畸变，只拟合每幅留出棋盘的位姿。中心为宽高各占一半的居中矩形。
+// 无视图或任一位姿求解失败时返回 false，保留原输出。
+bool evaluateCalibration(const CameraModel &camera, const std::vector<std::vector<Point2f>> &views,
+                         Size imageSize, Size pattern, CalibrationEvaluation &result);
 } // namespace mycv

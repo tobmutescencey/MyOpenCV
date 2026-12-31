@@ -13,6 +13,9 @@ struct PyramidLayout {
 // 独立 LK 借用输入，只计降采样层的字节。
 PyramidLayout pyramidLayout(Size size, Size window = {21, 21}, int maxLevel = 3);
 
+// U8C1 降采样与 LK 不同时占用工作区，含固定缓冲首地址的对齐余量。
+size_t flowScratchBytes(Size size, Size window, int maxLevel);
+
 // 第 0 层由调用方提供，后续层复用同尺寸的独占缓冲区。
 void downsample(Pyramid &levels, Workspace &workspace, Size window = {21, 21}, int maxLevel = 3,
                 uint8_t *storage = nullptr);

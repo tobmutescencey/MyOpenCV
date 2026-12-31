@@ -1,5 +1,7 @@
+#include "similarity.hpp"
 #include "../geometry/ransac.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/geom.hpp>
@@ -14,7 +16,8 @@ struct Similarity {
 };
 
 // 去掉质心后以复数乘法表示旋转与缩放，最小化 |(a+ib) X - Y|²。
-bool fit(const Points &src, const Points &dst, const std::vector<int> &ids, Similarity &model) {
+template <class Indices>
+bool fit(const Points &src, const Points &dst, const Indices &ids, Similarity &model) {
     double x = 0, y = 0, u = 0, v = 0;
     for (int i : ids) {
         x += src[i].x;
@@ -42,11 +45,13 @@ bool fit(const Points &src, const Points &dst, const std::vector<int> &ids, Simi
 
 struct Consensus {
     Similarity model{};
-    std::vector<int> ids;
+    std::pmr::vector<int> ids;
+    explicit Consensus(std::pmr::memory_resource *pool) : ids(pool) {}
     double cost = 0;
 };
 
-bool consider(const Points &src, const Points &dst, const std::vector<int> &ids, double limit,
+template <class Indices>
+bool consider(const Points &src, const Points &dst, const Indices &ids, double limit,
               Consensus &best, Consensus &trial) {
     trial.ids.clear();
     trial.cost = 0;
@@ -64,13 +69,16 @@ bool consider(const Points &src, const Points &dst, const std::vector<int> &ids,
     }
     if (!detail::betterConsensus(trial.ids.size(), trial.cost, best.ids.size(), best.cost, 2))
         return false;
-    std::swap(best, trial);
+    best.ids.swap(trial.ids);
+    best.model = trial.model;
+    best.cost = trial.cost;
     return true;
 }
 } // namespace
 
-Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, double threshold,
-                            int maxIters, double confidence) {
+bool detail::fitSimilarity(const Points &src, const Points &dst, Mat &mask, Mat &result,
+                           std::pmr::memory_resource *pool, double threshold, int maxIters,
+                           double confidence) {
     MYCV_ASSERT(src.size() == dst.size() && src.size() <= INT32_MAX);
     MYCV_ASSERT(threshold > 0 && std::isfinite(threshold) && maxIters > 0);
     MYCV_ASSERT(confidence > 0 && confidence < 1);
@@ -80,19 +88,19 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
     int n = int(src.size());
     if (!n) {
         mask.release();
-        return {};
+        return false;
     }
     mask.create(n, 1, U8C1);
     mask.setTo(0);
-    if (n < 2) return {};
+    if (n < 2) return false;
     // 两份内点表交替使用。限制初次预留量，避免为大量离群点提前申请空间。
-    Consensus best, trial;
+    Consensus best(pool), trial(pool);
     const int initial = std::min(n, 256);
     best.ids.reserve(initial);
     trial.ids.reserve(initial);
     std::mt19937 rng(0x53494D);
     double limit = threshold * threshold;
-    std::vector<int> pair(2);
+    std::array<int, 2> pair;
     if (n == 2) maxIters = 1;
     for (int i = 0; i < maxIters; ++i) {
         pair[0] = std::uniform_int_distribution<int>(0, n - 1)(rng);
@@ -102,7 +110,7 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
         if (best.ids.size() == src.size()) break;
         maxIters = detail::iterationLimit(n, int(best.ids.size()), 2, confidence, maxIters);
     }
-    if (best.ids.empty()) return {};
+    if (best.ids.empty()) return false;
     for (int i = 0; i < 5; ++i) {
         if (!consider(src, dst, best.ids, limit, best, trial)) break;
         // 更新成功后，trial 保存上次的内点表。
@@ -111,13 +119,21 @@ Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, dou
     for (int i : best.ids)
         mask.ptr(i)[0] = 1;
     auto m = best.model;
-    Mat result(2, 3, F64C1);
+    result.create(2, 3, F64C1);
     auto first = result.ptr<double>(0), second = result.ptr<double>(1);
     first[0] = second[1] = m.a;
     first[1] = -m.b;
     second[0] = m.b;
     first[2] = m.tx;
     second[2] = m.ty;
+    return true;
+}
+
+Mat estimateAffinePartial2D(const Points &src, const Points &dst, Mat &mask, double threshold,
+                            int maxIters, double confidence) {
+    Mat result;
+    detail::fitSimilarity(src, dst, mask, result, std::pmr::new_delete_resource(), threshold,
+                          maxIters, confidence);
     return result;
 }
 

@@ -105,28 +105,46 @@ std::vector<Point2f> projectPoints(const std::vector<Point3f> &points, Vec3d rve
     return result;
 }
 
+static void validateOutputCamera(const CameraModel &output) {
+    validate(output);
+    MYCV_ASSERT(output.k1 == 0 && output.k2 == 0 && output.k3 == 0 && output.p1 == 0 &&
+                output.p2 == 0);
+}
+
 std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points,
                                      const CameraModel &camera) {
+    return undistortPoints(points, camera, {1, 1, 0, 0});
+}
+
+std::vector<Point2f> undistortPoints(const std::vector<Point2f> &points, const CameraModel &camera,
+                                     const CameraModel &output) {
     validate(camera);
+    validateOutputCamera(output);
     std::vector<Point2f> result;
     result.reserve(points.size());
     for (auto p : points) {
         XY q;
         MYCV_ASSERT(unproject(camera, p, q));
-        result.push_back(checked(q));
+        result.push_back(checked({output.fx * q.x + output.cx, output.fy * q.y + output.cy}));
     }
     return result;
 }
 
 void initUndistortMap(const CameraModel &camera, Size size, Mat &mapX, Mat &mapY) {
+    initUndistortMap(camera, {camera.fx, camera.fy, camera.cx, camera.cy}, size, mapX, mapY);
+}
+
+void initUndistortMap(const CameraModel &camera, const CameraModel &output, Size size, Mat &mapX,
+                      Mat &mapY) {
     validate(camera);
+    validateOutputCamera(output);
     MYCV_ASSERT(&mapX != &mapY && size.width > 0 && size.height > 0);
     Mat mx(size.height, size.width, F32C1), my(size.height, size.width, F32C1);
     for (int y = 0; y < size.height; ++y) {
         auto u = mx.ptr<float>(y), v = my.ptr<float>(y);
         for (int x = 0; x < size.width; ++x) {
             auto p =
-                checked(pixel(camera, (x - camera.cx) / camera.fx, (y - camera.cy) / camera.fy));
+                checked(pixel(camera, (x - output.cx) / output.fx, (y - output.cy) / output.fy));
             u[x] = p.x;
             v[x] = p.y;
         }

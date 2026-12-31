@@ -12,65 +12,9 @@ endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)   # clangd 用
 
-add_library(mycv STATIC
-  # Core
-  src/core/mat.cpp
-  src/core/matrix_ops.cpp
-  src/core/copy.cpp
-  src/core/convert.cpp
-  src/core/memory.cpp
-  src/core/workspace.cpp
-  src/core/arithm.cpp
-  src/core/channels.cpp
-  src/core/stat.cpp
-  src/core/mathfuncs.cpp
-  src/core/gemm.cpp
-  src/core/linalg.cpp
-
-  src/calib3d/camera.cpp
-  src/calib3d/epipolar.cpp
-  src/calib3d/bundle.cpp
-  src/calib3d/stereo.cpp
-  src/calib3d/pose.cpp
-  src/calib3d/pose_ransac.cpp
-  src/calib3d/calibration.cpp
-  src/calib3d/chessboard.cpp
-
-  src/features2d/brief.cpp
-  src/features2d/orb.cpp
-  src/features2d/matcher.cpp
-  src/features2d/planar.cpp
-  src/video/tracking.cpp
-  src/video/template_pyramid.cpp
-  src/video/stabilizer.cpp
-  src/video/odometry.cpp
-
-  # Imgproc
-  src/imgproc/color.cpp
-  src/imgproc/row_kernels.cpp
-  src/imgproc/geom.cpp
-  src/imgproc/warp.cpp
-  src/imgproc/homography.cpp
-  src/imgproc/similarity.cpp
-  src/stitching/stitch.cpp
-  src/imgproc/thresh.cpp
-  src/imgproc/filter.cpp
-  src/imgproc/smooth.cpp
-  src/imgproc/derivatives.cpp
-  src/imgproc/morph.cpp
-  src/imgproc/edge.cpp
-  src/imgproc/corners.cpp
-  src/imgproc/template_match.cpp
-  src/imgproc/shape_match.cpp
-  src/imgproc/contours.cpp
-  src/imgproc/draw.cpp
-
-  # IO
-  src/io/image.cpp
-  src/io/video.cpp
-  src/io/video_file.cpp
-  src/highgui/highgui.cpp
-)
+add_library(mycv STATIC)
+include(cmake/Modules.cmake)
+target_compile_features(mycv PUBLIC cxx_std_17)
 target_include_directories(mycv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(mycv PRIVATE -Wall -Wextra)
 
@@ -103,13 +47,12 @@ if(MYCV_FFMPEG)
   endif()
 endif()
 
-find_package(SDL2 QUIET CONFIG)
-if(TARGET SDL2::SDL2)
-  target_link_libraries(mycv PRIVATE SDL2::SDL2)
-  target_compile_definitions(mycv PRIVATE MYCV_HAVE_SDL2=1)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_executable(sample_preview EXCLUDE_FROM_ALL samples/preview.cpp)
-    target_link_libraries(sample_preview PRIVATE mycv)
+option(MYCV_GUI "Enable interactive windows and target selection with SDL2" ON)
+if(MYCV_GUI)
+  find_package(SDL2 QUIET CONFIG)
+  if(TARGET SDL2::SDL2)
+    target_link_libraries(mycv PRIVATE SDL2::SDL2)
+    target_compile_definitions(mycv PRIVATE MYCV_HAVE_SDL2=1)
   endif()
 endif()
 
@@ -126,36 +69,7 @@ if(MYCV_OPENMP)
   endif()
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  add_executable(sample_capture EXCLUDE_FROM_ALL samples/capture.cpp)
-  target_link_libraries(sample_capture PRIVATE mycv)
-endif()
-
-add_executable(sample_planar EXCLUDE_FROM_ALL samples/planar.cpp)
-target_link_libraries(sample_planar PRIVATE mycv)
-
-add_executable(sample_shape EXCLUDE_FROM_ALL samples/shape.cpp)
-target_link_libraries(sample_shape PRIVATE mycv)
-
-add_executable(sample_match EXCLUDE_FROM_ALL samples/match.cpp)
-target_link_libraries(sample_match PRIVATE mycv)
-
-add_executable(sample_stitch EXCLUDE_FROM_ALL samples/stitch.cpp)
-target_link_libraries(sample_stitch PRIVATE mycv)
-
-add_executable(sample_pose EXCLUDE_FROM_ALL samples/pose.cpp)
-target_link_libraries(sample_pose PRIVATE mycv)
-
-add_executable(sample_calibrate EXCLUDE_FROM_ALL samples/calibrate.cpp)
-target_link_libraries(sample_calibrate PRIVATE mycv)
-
-add_executable(sample_pose_ransac EXCLUDE_FROM_ALL samples/pose_ransac.cpp)
-target_link_libraries(sample_pose_ransac PRIVATE mycv)
-
-if(TARGET PkgConfig::FFMPEG)
-  add_executable(sample_video EXCLUDE_FROM_ALL samples/video.cpp)
-  target_link_libraries(sample_video PRIVATE mycv)
-endif()
+include(cmake/Samples.cmake)
 
 option(MYCV_MEMORY_STATS "Track Mat buffers and corner selection storage" OFF)
 if(MYCV_MEMORY_STATS)
@@ -163,6 +77,8 @@ if(MYCV_MEMORY_STATS)
   target_compile_definitions(sample_match PRIVATE MYCV_MEMORY_STATS)
   target_compile_definitions(sample_shape PRIVATE MYCV_MEMORY_STATS)
   target_compile_definitions(sample_planar PRIVATE MYCV_MEMORY_STATS)
+  target_compile_definitions(sample_tracker PRIVATE MYCV_MEMORY_STATS)
+  target_compile_definitions(sample_multi_tracker PRIVATE MYCV_MEMORY_STATS)
   if(BUILD_TESTING)
     add_executable(test_memory_stats tests/test_memory_stats.cpp)
     target_link_libraries(test_memory_stats PRIVATE mycv)

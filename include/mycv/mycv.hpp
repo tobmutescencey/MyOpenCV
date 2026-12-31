@@ -9,6 +9,9 @@
 #include <mycv/core/matrix_ops.hpp>
 #include <mycv/core/stat.hpp>
 #include <mycv/calib3d/camera.hpp>
+#include <mycv/calib3d/rigid.hpp>
+#include <mycv/calib3d/frames.hpp>
+#include <mycv/calib3d/hand_eye.hpp>
 #include <mycv/calib3d/epipolar.hpp>
 #include <mycv/calib3d/bundle.hpp>
 #include <mycv/calib3d/stereo.hpp>
@@ -18,6 +21,9 @@
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/corners.hpp>
 #include <mycv/imgproc/contours.hpp>
+#include <mycv/imgproc/components.hpp>
+#include <mycv/imgproc/row_pipeline.hpp>
+#include <mycv/imgproc/markers.hpp>
 #include <mycv/imgproc/draw.hpp>
 #include <mycv/imgproc/edge.hpp>
 #include <mycv/imgproc/filter.hpp>
@@ -32,5 +38,11 @@
 #include <mycv/io/video.hpp>
 #include <mycv/highgui/highgui.hpp>
 #include <mycv/video/tracking.hpp>
+#include <mycv/video/target_tracker.hpp>
+#include <mycv/video/multi_tracker.hpp>
+#include <mycv/video/marker_tracker.hpp>
 #include <mycv/video/stabilizer.hpp>
 #include <mycv/video/odometry.hpp>
+#include <mycv/video/attitude.hpp>
+#include <mycv/perception.hpp>
+#include <mycv/robot/servo.hpp>

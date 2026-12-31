@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <limits>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/template_match.hpp>
 #include <mycv/video/tracking.hpp>
@@ -9,6 +10,16 @@ TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, Template
     MYCV_ASSERT(maxLevel >= 0 && radius >= 0);
     MYCV_ASSERT(!image.empty() && !pattern.empty() && image.type == U8C1 && pattern.type == U8C1);
     MYCV_ASSERT(pattern.rows <= image.rows && pattern.cols <= image.cols);
+    // 纯色遮挡使所有窗口的去均值方差为零，避免粗层失败后逐层全图搜索。
+    if (metric == TemplateMetric::ZNCC) {
+        const auto first = image.ptr(0)[0];
+        bool flat = true;
+        for (int y = 0; y < image.rows && flat; ++y) {
+            auto row = image.ptr(y);
+            flat = std::all_of(row, row + image.cols, [first](uint8_t v) { return v == first; });
+        }
+        if (flat) return {{}, std::numeric_limits<double>::quiet_NaN()};
+    }
     Rect region{0, 0, image.cols, image.rows};
     // 降采样后的模板每边至少保留 8 个像素。粗层无有效响应时恢复整层搜索。
     if (maxLevel && std::min(pattern.rows, pattern.cols) >= 15) {
@@ -26,9 +37,9 @@ TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, Template
             region = {x.start, y.start, x.end - x.start, y.end - y.start};
         }
     }
-    auto result = matchTemplate(image.roi(region), pattern, metric);
+    auto result = matchTemplatePeak(image.roi(region), pattern, metric);
     if (!result.bounds.width && (region.width != image.cols || region.height != image.rows))
-        result = matchTemplate(image, pattern, metric);
+        result = matchTemplatePeak(image, pattern, metric);
     else if (result.bounds.width) {
         result.bounds.x += region.x;
         result.bounds.y += region.y;
