@@ -1,5 +1,7 @@
 # 图像算子与防抖的内存开销
 
+[性能报告目录](README.md) · [文档索引](../guide.md) · [测量与复跑](../build.md#编译与测试)
+
 [原始数据](memory.csv)覆盖 3 种尺寸、每种 24 个场景。[测量程序](../../tests/bench_memory.cpp)独立构建，库和计时基准沿用原有分配方式。目标是找出高峰发生的位置，判断哪些存储可以避免、分批处理或跨帧复用。
 
 **版本说明**　本文保留优化前的测量结果。Canny 已改用标记图回溯，见[内存与耗时复测](README.md#canny-八邻域连接)。[ORB 逐行选点](README.md#orb-逐行选点)省去了整图 Harris 响应。[防抖分配优化](README.md#防抖分配次数)将 720p 稳态申请降至每帧 69 次。新版程序增加三个 Canny、三个 ORB、五个固定容量、两个 LK 缓存、三个外部像素、六个防抖外部存储场景和一个隔列掩码场景，每种分辨率输出 47 行。
@@ -79,7 +81,7 @@ cmake --build "$d" --target bench_memory
 
 ## 固定容量工作空间
 
-[使用方法](../guide.md#固定临时内存预算) · [堆分配实测](fixed-memory.csv) · [计时对照](README.md#固定容量工作空间)
+[使用方法](../core.md#固定临时内存预算) · [堆分配实测](fixed-memory.csv) · [计时对照](README.md#固定容量工作空间)
 
 下表为 GCC 15.2、libstdc++ 下经 `peakBytes()` 验证的字节数。假定起始地址按 4 字节对齐，W 是输入宽度，w、h 是目标尺寸。顺序执行时取各行最大值。其他标准库或数据布局应在目标平台复测。
 
@@ -97,7 +99,7 @@ cmake --build "$d" --target bench_memory
 
 ## 双帧金字塔缓存
 
-[分配记录](lk-cache-memory.csv) · [使用示例](../guide.md#复用光流金字塔) · [计时](README.md#独立光流金字塔复用)
+[分配记录](lk-cache-memory.csv) · [使用示例](../tracking.md#复用光流金字塔) · [计时](README.md#独立光流金字塔复用)
 
 `bench_memory` 使用间隔 3 像素的灰度 ROI、180 个点、默认窗口和层数。每层宽高向上取半，任一维度不大于窗口即停止。将各降采样层的宽高乘积相加再乘 2，即为两座 U8C1 金字塔所需的像素预算。720p 为 2 × (640×360 + 320×180 + 160×90) = 604,800 字节。
 
@@ -111,7 +113,7 @@ cmake --build "$d" --target bench_memory
 
 ## 外部像素存储
 
-[原始数据](external-memory.csv) · [计时对照](README.md#外部像素存储) · [使用指南](../guide.md#借用外部像素)
+[原始数据](external-memory.csv) · [计时对照](README.md#外部像素存储) · [使用指南](../core.md#借用外部像素)
 
 单线程 `bench_memory` 使用固定 Workspace，预先准备像素区和输出向量。640×480、1280×720、1920×1080 三种分辨率下，构造外部 Mat 视图并执行灰度 5×5 方框滤波均未观测到新增 C++ 堆申请。每行额外留 7 字节，测试校验了输出数值和填充边界。
 
@@ -127,7 +129,7 @@ cmake --build "$d" --target bench_memory
 
 ## 光流局部层表
 
-[分配原始数据](levels-memory.csv) · [时间对照](README.md#光流局部层表) · [准备缓冲区](../guide.md#首次跟踪的存储准备)
+[分配原始数据](levels-memory.csv) · [时间对照](README.md#光流局部层表) · [准备缓冲区](../tracking.md#首次跟踪的存储准备)
 
 基线为 `6336350`。在相同的单线程 Release 环境中运行 `bench_memory`。两帧灰度输入、180 个点、输出向量容量、外部像素和临时区在计数前准备。新版清空输出向量但保留容量，首次跟踪使用全新的固定 Workspace 和 LKCache。下表给出默认 21×21 窗口、最高层下标 3 的结果。
 
@@ -155,7 +157,7 @@ GCC 15.2、x86-64，沿用 Release 编译参数，给 tracking.cpp 增加 `-fsta
 
 ## 防抖外部存储
 
-[逐帧数据](stabilizer-external-memory.csv) · [时间对照](README.md#防抖外部存储) · [使用示例](../guide.md#防抖外部存储)
+[逐帧数据](stabilizer-external-memory.csv) · [时间对照](README.md#防抖外部存储) · [使用示例](../tracking.md#防抖外部存储)
 
 基线为 `b29117a`。沿用[合成平移序列](#防抖的总峰值)，两条路径都从空输出开始并复用输出。外部模式在首帧前准备两帧灰度金字塔和固定 Workspace，这两个向量的存储都计入起始存活量。分配次数统计整个调用期间的普通与对齐 C++ 堆申请。
 

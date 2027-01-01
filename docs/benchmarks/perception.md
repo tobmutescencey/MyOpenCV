@@ -1,5 +1,7 @@
 # 感知流水线验收
 
+[性能报告目录](README.md) · [文档索引](../guide.md) · [测量与复跑](../build.md#编译与测试)
+
 [计时原始数据](perception-time.csv) · [堆分配记录](perception-memory.csv) · [组合接口](../perception.md)
 
 ## 复跑

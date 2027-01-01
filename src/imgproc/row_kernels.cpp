@@ -27,12 +27,10 @@ __attribute__((target("avx2"))) inline __m256i gray8(const uint8_t *src) {
     auto hi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(src + 8));
     auto pixels = _mm256_set_m128i(hi, lo);
     // 高半区从第 8 字节开始读，第 5 个像素在其中偏移 12 - 8 = 4。
-    const auto bg = _mm256_setr_epi8(
-        0, -1, 1, -1, 3, -1, 4, -1, 6, -1, 7, -1, 9, -1, 10, -1,
-        4, -1, 5, -1, 7, -1, 8, -1, 10, -1, 11, -1, 13, -1, 14, -1);
-    const auto r = _mm256_setr_epi8(
-        2, -1, -1, -1, 5, -1, -1, -1, 8, -1, -1, -1, 11, -1, -1, -1,
-        6, -1, -1, -1, 9, -1, -1, -1, 12, -1, -1, -1, 15, -1, -1, -1);
+    const auto bg = _mm256_setr_epi8(0, -1, 1, -1, 3, -1, 4, -1, 6, -1, 7, -1, 9, -1, 10, -1, 4, -1,
+                                     5, -1, 7, -1, 8, -1, 10, -1, 11, -1, 13, -1, 14, -1);
+    const auto r = _mm256_setr_epi8(2, -1, -1, -1, 5, -1, -1, -1, 8, -1, -1, -1, 11, -1, -1, -1, 6,
+                                    -1, -1, -1, 9, -1, -1, -1, 12, -1, -1, -1, 15, -1, -1, -1);
     // madd 对每对相邻的 16 位数做乘加，32 位累加值不超过 255 × 32768。
     auto sumBG = _mm256_madd_epi16(_mm256_shuffle_epi8(pixels, bg),
                                    _mm256_set1_epi32(grayBlue | (grayGreen << 16)));
@@ -42,15 +40,14 @@ __attribute__((target("avx2"))) inline __m256i gray8(const uint8_t *src) {
 }
 
 // 两个 AVX2 行内核都返回第一个尚未处理的列号，剩余部分共用标量路径。
-__attribute__((target("avx2")))
-int grayAvx2(const uint8_t *src, uint8_t *dst, int width) {
+__attribute__((target("avx2"))) int grayAvx2(const uint8_t *src, uint8_t *dst, int width) {
     int x = 0;
     for (; width - x >= 16; x += 16, src += 48) {
         // packs 分两半压缩，4 像素一组的顺序为 0, 2, 1, 3，交换中间两组。
         auto words = _mm256_packs_epi32(gray8(src), gray8(src + 24));
         words = _mm256_permute4x64_epi64(words, _MM_SHUFFLE(3, 1, 2, 0));
-        auto bytes = _mm_packus_epi16(_mm256_castsi256_si128(words),
-                                     _mm256_extracti128_si256(words, 1));
+        auto bytes =
+            _mm_packus_epi16(_mm256_castsi256_si128(words), _mm256_extracti128_si256(words, 1));
         _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), bytes);
     }
     return x;
@@ -61,8 +58,7 @@ __attribute__((target("avx2"))) inline __m256i load16(const uint8_t *p) {
 }
 
 // 16 个有符号梯度直接写进目标行。只有 8U 输出需要饱和。
-template <class D>
-__attribute__((target("avx2"))) inline void storeGradient(D *dst, __m256i g) {
+template <class D> __attribute__((target("avx2"))) inline void storeGradient(D *dst, __m256i g) {
     auto lo = _mm256_castsi256_si128(g);
     auto hi = _mm256_extracti128_si256(g, 1);
     if constexpr (std::is_same_v<D, uint8_t>) {
@@ -87,9 +83,8 @@ __attribute__((target("avx2"))) inline void storeGradient(D *dst, __m256i g) {
 // 两个 Sobel 核共用对角差 a = 右下 - 左上，b = 右上 - 左下。
 // dx = a + b + 2(右 - 左)，dy = a - b + 2(下 - 上)，范围均为 ±1020。
 template <Axis axis, class D>
-__attribute__((target("avx2")))
-int gradientAvx2(const uint8_t *top, const uint8_t *mid, const uint8_t *bottom,
-                 D *dx, D *dy, int width) {
+__attribute__((target("avx2"))) int gradientAvx2(const uint8_t *top, const uint8_t *mid,
+                                                 const uint8_t *bottom, D *dx, D *dy, int width) {
     int x = 1;
     // 最右一次读取到 x + 16，留出一个右邻居。
     for (; width - x >= 17; x += 16) {
@@ -135,8 +130,8 @@ void grayRow(const uint8_t *src, uint8_t *dst, int width, [[maybe_unused]] bool 
 namespace {
 // 单向与双向共用边界映射和标量尾部。
 template <Axis axis, class D>
-void sobelRows(const uint8_t *rm, const uint8_t *r0, const uint8_t *rp, int W,
-               D *ox, D *oy, BorderType border, [[maybe_unused]] bool accelerated) {
+void sobelRows(const uint8_t *rm, const uint8_t *r0, const uint8_t *rp, int W, D *ox, D *oy,
+               BorderType border, [[maybe_unused]] bool accelerated) {
     auto convert = [](int g) -> D {
         if constexpr (std::is_same_v<D, uint8_t>) return std::clamp(g, 0, 255);
         return g;
@@ -149,12 +144,11 @@ void sobelRows(const uint8_t *rm, const uint8_t *r0, const uint8_t *rp, int W,
     pixel(0, borderInterpolate(-1, W, border), borderInterpolate(1, W, border));
     int first = 1;
 #ifdef MYCV_HAVE_AVX2
-    if (W >= 18 && accelerated)
-        first = gradientAvx2<axis>(rm, r0, rp, ox, oy, W);
+    if (W >= 18 && accelerated) first = gradientAvx2<axis>(rm, r0, rp, ox, oy, W);
 #elif defined(MYCV_HAVE_NEON)
-    if constexpr (std::is_same_v<D, uint8_t> && axis != Axis::Both) {
+    if constexpr (std::is_same_v<D, uint8_t> || std::is_same_v<D, int16_t>) {
         if (accelerated && W >= 10)
-            first = sobelNeon<axis == Axis::X>(rm, r0, rp, axis == Axis::X ? ox : oy, W);
+            first = sobelNeon<axis != Axis::Y, axis != Axis::X>(rm, r0, rp, ox, oy, W);
     }
 #endif
 #ifdef _OPENMP
@@ -176,9 +170,11 @@ void sobelRow(const Mat &src, int y, D *ox, D *oy, BorderType border) {
 void sobelWindow(const uint8_t *top, const uint8_t *mid, const uint8_t *bottom, int width,
                  bool horizontal, uint8_t *dst, bool accelerated) {
     if (horizontal)
-        sobelRows<Axis::X, uint8_t>(top, mid, bottom, width, dst, nullptr, BORDER_REFLECT_101, accelerated);
+        sobelRows<Axis::X, uint8_t>(top, mid, bottom, width, dst, nullptr, BORDER_REFLECT_101,
+                                    accelerated);
     else
-        sobelRows<Axis::Y, uint8_t>(top, mid, bottom, width, nullptr, dst, BORDER_REFLECT_101, accelerated);
+        sobelRows<Axis::Y, uint8_t>(top, mid, bottom, width, nullptr, dst, BORDER_REFLECT_101,
+                                    accelerated);
 }
 
 void gradientRow(const Mat &src, int y, int16_t *ox, int16_t *oy, BorderType border) {

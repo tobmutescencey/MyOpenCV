@@ -1,6 +1,6 @@
 # 目标标记与跟踪
 
-[项目首页](../README.md) · [应用分层](architecture.md) · [算法接口](guide.md) · [开发计划](roadmap.md)
+[项目首页](../README.md) · [应用分层](architecture.md) · [文档索引](guide.md) · [开发计划](roadmap.md)
 
 单击彩色实心标记内部，或拖框选择带印刷图案的工件。两条路径都返回单个目标的二维像素位置。
 
@@ -21,6 +21,43 @@ build/release/sample_object_tracker clip.mp4 workpiece.pgm
 按 R 重选，Esc 或 Q 退出。按 S 保存原始模型，默认使用 `workpiece.mycv`（颜色与形状）或 `workpiece.pgm`（纹理），不覆盖已有文件。第二个参数指定已有模型时直接加载，指定新文件时按模型类型调整保存扩展名。相机复用颜色模型可运行 `build/release/sample_object_tracker --camera workpiece.mycv`。
 
 自建界面可在主线程调用 `mycv::selectROI("Target", frame, 1)`。取消返回空，1×1 的矩形取左上角传给 `selectAt`，其余矩形传给 `select`。省略第三个参数时选择器本身仍提供 64×64 的单击窗口。
+
+## 纹理目标无窗口回放
+
+用同一批图像比较首帧框选与已存模型重新定位。输入按命令行顺序处理，使用补零的文件名保证排序。首帧矩形依次为左上角 x、y、宽度、高度，单位为像素。
+
+```bash
+cmake --build build --target sample_texture_replay
+./build/sample_texture_replay --roi 120 90 80 64 --save part.pgm frames/*.ppm > selected.csv
+./build/sample_texture_replay --model part.pgm frames/*.ppm > loaded.csv
+```
+
+模板文件必须是新路径。每帧输出序号、状态、中心 x 和 y，首帧序号为 0。失锁行保留两个空坐标字段。图像须同尺寸，模板和目标应有足够的局部纹理。使用灰度模板，无需 HSV 阈值。支持 PGM、PPM，启用 JPEG 时也可读取 JPEG。首帧框选的跟踪结果包含初始化帧，统计后续帧精度时应单独排除它。
+
+### 旋转与尺度变化
+
+```bash
+./build/sample_texture_replay --similarity --model part.pgm frames/*.ppm > pose.csv
+```
+
+也可在 `--roi` 前加 `--similarity`。CSV 追加 `angle_deg,scale`，失锁时留空。以原模板上边两端像素中心的连线为基准，图像中逆时针为正，尺度为当前边长与原边长之比。重捕获后仍按原框四角输出。
+
+C++ 中构造跟踪器前设置 `options.texture.searchSimilarity = true`。默认关闭。连续帧光流本身支持相似变换。开启扩展搜索后，还会用原模板校正中等相关的光流结果，详见[桌面基准](benchmarks/texture.md)。开启后，普通局部或全图模板搜索失败时，额外尝试 −30° 到 30°（步长 10°）、0.8 到 1.2 倍（步长 0.1）的组合。用内接正方形定位，再按完整模板细化中心、角度和尺度，并对齐核验四个子块。搜索网格仅给出初值，无法保证范围内全部命中。模板中心应有足够纹理，内接区域过小或角点不足会导致重捕获失败。额外搜索增加耗时和临时内存，可通过 `interval` 控制全图搜索频率。
+
+桌面合成测试 `test_perception` 覆盖 23° / 1.13 倍、−30° / 0.8 倍和 30° / 1.2 倍的失锁重捕获，以及每次恢复后两帧的连续变化。断言中心误差小于 1 px，四角各自误差小于 2 px。
+
+### 遮挡与身份核验
+
+```bash
+./build/sample_texture_replay --robust --roi 120 90 80 64 frames/*.ppm > recovery.csv
+```
+
+也可搭配 `--model`。C++ 设置 `options.texture.robustRecovery = true` 即可包含相似变换校正。默认关闭。回放输出列与 `--similarity` 相同。
+
+- 连续跟踪时，光流必须先通过正反向和几何筛选。整体外观未达标时，若原框的四个象限中至少三个与模板对应区域的相关系数达到 0.75，可保持跟踪。只用原始模板核验，遮挡物不会写入模型。
+- 搜索时要求四个子块全部通过核验。局部搜索仍用 B2 范围。失锁后按已有调度全图搜索，角度从 −90° 到 90°，步长 10°，尺度从 0.5 到 2 倍，步长 0.1。加载模型也从全图开始。
+- 搜索发现空间分离的多个合格候选，或遮住最佳候选的选点区域后仍有高度相关的副本时，返回 `Lost`，坐标留空。搜索采用近似金字塔匹配，可能漏掉副本或错拒相似纹理。完全相同的工件在遮挡后只剩一个可见时，单个模板无法证明其身份。
+- 全图最多检查 304 组姿态。根据内接区大小与方向选用一至三层降采样。小目标通过核验后，光流初始化会补回部分窗口边距，角点仍从内接区选择。检查副本还需一份灰度帧副本。建议先看[桌面测量](benchmarks/texture.md#b31-小尺度目标与搜索耗时)，按应用调整 `interval` 和 `maxAttempts`。时间预算只记录超时，无法中途停止搜索。
 
 ## 无窗口入口
 

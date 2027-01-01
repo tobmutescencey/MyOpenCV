@@ -39,6 +39,15 @@ static void reference(const Mat &image, const Mat &pattern, TemplateMetric metri
 
 static void checkCorrelation() {
     using M = TemplateMetric;
+    // 257² 个最大乘积仍可用 uint32_t，258² 必须走宽累加。
+    for (int side : {257, 258}) {
+        Mat bright(side, side, U8C1, Scalar::all(255));
+        bright.ptr(0)[0] = 254;
+        for (auto metric : {M::NCC, M::ZNCC}) {
+            auto peak = matchTemplatePeak(bright, bright, metric);
+            CHECK(peak.bounds.width == side && peak.score == 1.);
+        }
+    }
     std::mt19937 rng(412);
     Mat image = Mat(15, 23, U8C1).roi({1, 2, 19, 11});
     Mat pattern = Mat(7, 10, U8C1).roi({2, 1, 7, 5});

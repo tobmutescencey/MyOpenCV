@@ -100,6 +100,7 @@ target_sources(mycv PRIVATE src/robot/servo.cpp)
 
 # io
 target_sources(mycv PRIVATE
+  src/io/calibration.cpp
   src/io/image.cpp
   src/io/video.cpp
   src/io/video_file.cpp

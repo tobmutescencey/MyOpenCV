@@ -1,15 +1,13 @@
+#include "template_pyramid.hpp"
 #include <algorithm>
 #include <limits>
 #include <mycv/core/check.hpp>
-#include <mycv/imgproc/template_match.hpp>
 #include <mycv/video/tracking.hpp>
 
 namespace mycv {
-TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, TemplateMetric metric,
-                                  int maxLevel, int radius) {
-    MYCV_ASSERT(maxLevel >= 0 && radius >= 0);
-    MYCV_ASSERT(!image.empty() && !pattern.empty() && image.type == U8C1 && pattern.type == U8C1);
-    MYCV_ASSERT(pattern.rows <= image.rows && pattern.cols <= image.cols);
+namespace {
+TemplatePeak matchLevel(const Mat &image, const Mat &pattern, TemplateMetric metric, int maxLevel,
+                        int radius, Mat *cache) {
     // 纯色遮挡使所有窗口的去均值方差为零，避免粗层失败后逐层全图搜索。
     if (metric == TemplateMetric::ZNCC) {
         const auto first = image.ptr(0)[0];
@@ -23,8 +21,11 @@ TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, Template
     Rect region{0, 0, image.cols, image.rows};
     // 降采样后的模板每边至少保留 8 个像素。粗层无有效响应时恢复整层搜索。
     if (maxLevel && std::min(pattern.rows, pattern.cols) >= 15) {
-        auto coarse =
-            matchTemplatePyramid(pyrDown(image), pyrDown(pattern), metric, maxLevel - 1, radius);
+        Mat temporary;
+        Mat &down = cache ? *cache : temporary;
+        if (down.empty()) down = pyrDown(image);
+        auto coarse = matchLevel(down, pyrDown(pattern), metric, maxLevel - 1, radius,
+                                 cache ? cache + 1 : nullptr);
         if (coarse.bounds.width) {
             auto range = [radius](int pos, int size, int length) {
                 const int last = size - length;
@@ -45,5 +46,19 @@ TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, Template
         result.bounds.y += region.y;
     }
     return {result.bounds, result.score};
+}
+} // namespace
+
+TemplatePeak detail::SearchPyramid::match(const Mat &pattern, int depth) {
+    MYCV_ASSERT(depth >= 0 && depth <= 3);
+    return matchLevel(image, pattern, TemplateMetric::ZNCC, depth, 2, levels);
+}
+
+TemplatePeak matchTemplatePyramid(const Mat &image, const Mat &pattern, TemplateMetric metric,
+                                  int maxLevel, int radius) {
+    MYCV_ASSERT(maxLevel >= 0 && radius >= 0);
+    MYCV_ASSERT(!image.empty() && !pattern.empty() && image.type == U8C1 && pattern.type == U8C1);
+    MYCV_ASSERT(pattern.rows <= image.rows && pattern.cols <= image.cols);
+    return matchLevel(image, pattern, metric, maxLevel, radius, nullptr);
 }
 } // namespace mycv

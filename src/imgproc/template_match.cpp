@@ -36,7 +36,8 @@ template <bool squared> TemplatePeak match(const Mat &image, const Mat &pattern,
     return result;
 }
 
-template <bool centered> TemplatePeak correlate(const Mat &image, const Mat &pattern, Mat *response) {
+template <bool centered, class Sum>
+TemplatePeak correlateImpl(const Mat &image, const Mat &pattern, Mat *response) {
     const uint64_t count = uint64_t(pattern.rows) * pattern.cols;
     MYCV_ASSERT(count <= (uint64_t{1} << 53) / (255 * 255));
     const int h = image.rows - pattern.rows + 1, w = image.cols - pattern.cols + 1;
@@ -51,7 +52,7 @@ template <bool centered> TemplatePeak correlate(const Mat &image, const Mat &pat
         }
     }
     // 先积累整数矩，再用扩展精度去均值。常量窗口不参与最大值比较。
-    auto product = [count](uint64_t cross, uint64_t a, uint64_t b) -> long double {
+    auto product = [&](uint64_t cross, uint64_t a, uint64_t b) -> long double {
         if constexpr (centered) return (long double)cross * count - (long double)a * b;
         return cross;
     };
@@ -62,7 +63,7 @@ template <bool centered> TemplatePeak correlate(const Mat &image, const Mat &pat
         for (int x = 0; x < w; ++x) {
             if (row) row[x] = invalid;
             if (normB <= 0) continue;
-            uint64_t sumA = 0, squareA = 0, cross = 0;
+            Sum sumA = 0, squareA = 0, cross = 0;
             for (int i = 0; i < pattern.rows; ++i) {
                 auto a = image.ptr(y + i) + x, b = pattern.ptr(i);
                 for (int j = 0; j < pattern.cols; ++j) {
@@ -83,6 +84,14 @@ template <bool centered> TemplatePeak correlate(const Mat &image, const Mat &pat
         }
     }
     return result;
+}
+
+template <bool centered> TemplatePeak correlate(const Mat &image, const Mat &pattern, Mat *response) {
+    // 小模板的每个乘积最多为 255²，缩窄内层累加器仍保持整数精确。
+    constexpr uint64_t limit = std::numeric_limits<uint32_t>::max() / (255 * 255);
+    if (uint64_t(pattern.rows) * pattern.cols <= limit)
+        return correlateImpl<centered, uint32_t>(image, pattern, response);
+    return correlateImpl<centered, uint64_t>(image, pattern, response);
 }
 
 TemplatePeak evaluate(const Mat &image, const Mat &pattern, TemplateMetric metric, Mat *response) {

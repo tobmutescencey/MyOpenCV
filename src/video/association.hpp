@@ -12,6 +12,6 @@ struct Proposal {
 
 Point2f boxCenter(Rect box);
 Proposal propose(TargetTracker &tracker, const Mat &gray, const Mat &pattern, Point2f last,
-                 bool lost);
+                 bool lost, bool searchSimilarity = false, bool robust = false);
 bool confirm(TargetTracker &tracker, const Mat &gray, const Proposal &candidate);
 } // namespace mycv::detail

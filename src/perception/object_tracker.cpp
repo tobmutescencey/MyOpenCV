@@ -99,7 +99,8 @@ TargetResult ObjectTracker::updateTexture(const Mat &frame, std::optional<double
     }
     const Mat &image = gray(frame);
     size_ = {image.cols, image.rows};
-    auto p = detail::propose(tracker_, image, pattern, last_, lost_);
+    auto p = detail::propose(tracker_, image, pattern, last_, lost_, options_.texture.searchSimilarity,
+                             options_.texture.robustRecovery);
     path = ObjectPath::OpticalFlow;
     if (p.searched) path = lost_ ? ObjectPath::GlobalSearch : ObjectPath::LocalSearch;
     lost_ = !detail::confirm(tracker_, image, p);
@@ -111,6 +112,7 @@ TargetResult ObjectTracker::updateTexture(const Mat &frame, std::optional<double
         return {TrackState::Lost, {}, timestamp};
     }
     failures_ = 0;
+    if (p.box.width) tracker_.reference = p.track;
     last_ = p.track.center;
     return {p.box.width ? TrackState::Reacquired : TrackState::Tracking, p.track, timestamp};
 }

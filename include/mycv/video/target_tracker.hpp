@@ -26,6 +26,8 @@ class TargetTracker {
     bool update(const Mat &gray, TargetTrack &result);
 
   private:
+    friend class ObjectTracker;
+    TargetTrack reference{}; // 重捕获时光流选点区域可能只覆盖原模板的内接区域
     Rect initial{};
     std::vector<Point2f> anchors, points;
     // 正反向光流复用容量。成功时与上一帧点集交换，失败时保留原点集。

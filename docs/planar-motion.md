@@ -1,5 +1,7 @@
 # 棋盘定位与平面运动估计
 
+[项目首页](../README.md) · [文档索引](guide.md) · [构建与接入](build.md) · [技术路线](roadmap.md)
+
 [无窗口示例](../samples/planar_motion.cpp)用已知位姿投影 12 × 10 个内角点，再从像素恢复棋盘位姿、目标位置和运动速度。它只需 C++17 和 MyOpenCV。
 
 ```bash
@@ -43,3 +45,25 @@ ctest --test-dir build -R '^test_desk_motion$' --output-on-failure
 | Raspberry Pi 5，AArch64，GCC 14.2 | 378.9 | 110.2 | 325.0 |
 
 构造和恢复各循环 20,000 次。稳态先预热 300 帧，再计时 500,000 帧。两端校验和均为 81234386.460。不同平台的编译器、频率和后台负载会影响结果。
+
+## 标定文件
+
+[读写接口](../include/mycv/io/calibration.hpp)使用原有文本格式，内参与外参可单独更新。所有结构按值返回，文件仅在调用期间打开。缺少文件、字段错误、无效数值和尺寸不匹配会抛出 `std::runtime_error`。写入前校验参数，写入会覆盖同名文件。
+
+```cpp
+#include <mycv/io/calibration.hpp>
+#include <stdexcept>
+#include <mycv/perception.hpp>
+
+mycv::WorkPlaneLocator makeLocator(const std::vector<mycv::Point2f> &rawCorners) {
+    auto data = mycv::loadCameraCalibration("camera.txt", mycv::Size{640, 480});
+    auto pose = mycv::locateChessboard(data.camera, {12, 10}, 16, rawCorners);
+    if (!pose) throw std::runtime_error("请检查棋盘和角点");
+    mycv::saveBoardExtrinsics("plane.txt", {pose->objectToCamera, pose->reprojection.rms});
+    return mycv::WorkPlaneLocator(data.camera, pose->objectToCamera.inverse());
+}
+```
+
+- `saveCameraCalibration(path, {size, result.camera, result.rms})` 保存分辨率、`fx fy cx cy`、`k1 k2 p1 p2 k3` 和可选的 `RMS_px`。旧文件省略 RMS 时，读取结果的 `rmsPixels` 为空。
+- `loadBoardExtrinsics("plane.txt")` 读取 `board_to_camera_rvec`、`tvec_mm` 和 `rms_px`。旋转向量单位为弧度。外参表示棋盘到相机的变换，平面定位使用其逆。读取时只检查格式和物理有效性，验收阈值由应用决定。
+- 文件不记录设备身份。只有镜头、焦距、分辨率和图像裁剪方式保持一致时才能复用对应内参。移动相机或重新定义桌面原点后，需重新采集角点计算外参。

@@ -9,7 +9,8 @@
 
 namespace mycv {
 namespace {
-constexpr Size window{15, 15};
+constexpr int windowSide = 2 * detail::targetMargin + 1;
+constexpr Size window{windowSide, windowSide};
 // 小目标在过粗的层上容易混入背景，默认只降采样一次。
 constexpr int levels = 1;
 constexpr int minimum = 6;
@@ -29,7 +30,7 @@ std::vector<Point2f> detail::targetFeatures(const Mat &gray, Rect target) {
     MYCV_ASSERT(target.width > 0 && target.height > 0 && target.x >= 0 && target.y >= 0 &&
                 target.x <= gray.cols - target.width && target.y <= gray.rows - target.height);
     // 留出窗口边距，减少静止背景对运动目标边缘的干扰。
-    constexpr int margin = window.width / 2;
+    constexpr int margin = targetMargin;
     if (target.width <= 2 * margin || target.height <= 2 * margin) return {};
     Rect inner{target.x + margin, target.y + margin, target.width - 2 * margin,
                target.height - 2 * margin};
@@ -78,6 +79,9 @@ bool TargetTracker::initialize(const Mat &gray, Rect target) {
     previous.swap(next);
     if (!next.empty() && (next[0].cols != gray.cols || next[0].rows != gray.rows)) next.clear();
     initial = target;
+    float l = target.x, t = target.y, r = target.x + target.width - 1;
+    float b = target.y + target.height - 1;
+    reference = {{(l + r) / 2, (t + b) / 2}, {{{l, t}, {r, t}, {r, b}, {l, b}}}, 0};
     return true;
 }
 
@@ -127,11 +131,11 @@ bool TargetTracker::update(const Mat &gray, TargetTrack &result) {
     auto project = [&](double x, double y) {
         return Point2f{float(a[0] * x + a[1] * y + a[2]), float(b[0] * x + b[1] * y + b[2])};
     };
-    double l = initial.x, t = initial.y, r = l + initial.width - 1, d = t + initial.height - 1;
-    auto center = project((l + r) / 2, (t + d) / 2);
+    auto center = project(reference.center.x, reference.center.y);
     if (!(center.x >= 0 && center.x < gray.cols && center.y >= 0 && center.y < gray.rows))
         return false;
-    result = {center, {project(l, t), project(r, t), project(r, d), project(l, d)}, int(count)};
+    result = {center, reference.corners, int(count)};
+    for (auto &corner : result.corners) corner = project(corner.x, corner.y);
     anchors.swap(back);
     points.swap(tracked);
     previous.swap(next);

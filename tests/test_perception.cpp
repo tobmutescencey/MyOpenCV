@@ -6,6 +6,7 @@
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/draw.hpp>
 #include <mycv/imgproc/filter.hpp>
+#include <mycv/imgproc/geom.hpp>
 #include <mycv/perception.hpp>
 #include <mycv/video/multi_tracker.hpp>
 
@@ -244,7 +245,159 @@ static void checkTextureSearch() {
     CHECK(!tracker.report() && !tracker.ready());
 }
 
+static void checkSimilaritySearch() {
+    auto patch = cvtColor(blur(makeRandomBGR(61, 73, 46), {5, 5}), COLOR_BGR2GRAY);
+    ObjectTrackerOptions options;
+    options.texture.searchSimilarity = true;
+    ObjectTracker tracker(options);
+    auto model = TargetModel::fromROI(patch, {0, 0, 73, 61});
+    tracker.setModel(model);
+    for (auto pose : {Point2f{23, 1.13f}, Point2f{-30, .8f}, Point2f{30, 1.2f}}) {
+        CHECK(!tracker.update(Mat::zeros(150, 220, U8C1)).valid());
+        for (int i = 0; i < 3; ++i) {
+            auto m = getRotationMatrix2D({36, 30}, pose.x + i, pose.y + .01 * i);
+            auto a = m.ptr<double>(0), b = m.ptr<double>(1);
+            a[2] += 74 + i;
+            b[2] += 45;
+            auto result = tracker.update(warpAffine(patch, m, {220, 150}));
+            CHECK(result.state == (i ? TrackState::Tracking : TrackState::Reacquired));
+            if (!result.track) continue;
+            auto &track = *result.track;
+            CHECK(std::hypot(track.center.x - 110 - i, track.center.y - 75) < 1);
+            for (int j = 0; j < 4; ++j) {
+                int x = j == 1 || j == 2 ? 72 : 0, y = j >= 2 ? 60 : 0;
+                CHECK(std::hypot(track.corners[j].x - (a[0] * x + a[1] * y + a[2]),
+                                 track.corners[j].y - (b[0] * x + b[1] * y + b[2])) < 2);
+            }
+        }
+    }
+}
+
+static void checkBlurredMotion() {
+    auto patch = cvtColor(blur(makeRandomBGR(61, 73, 46), {5, 5}), COLOR_BGR2GRAY);
+    ObjectTrackerOptions options;
+    options.texture.searchSimilarity = true;
+    ObjectTracker tracker(options);
+    for (int i = 0; i <= 45; ++i) {
+        double scale = std::exp2(-i / 45.);
+        auto m = getRotationMatrix2D({36, 30}, -2 * i, scale);
+        m.ptr<double>(0)[2] += 92;
+        m.ptr<double>(1)[2] += 82;
+        auto frame = warpAffine(patch, m, {256, 224}, INTER_LINEAR, BORDER_CONSTANT, Scalar::all(100));
+        frame = blur(frame, {3, 3});
+        if (!i) {
+            CHECK(tracker.select(frame, {92, 82, 73, 61}));
+            continue;
+        }
+        auto result = tracker.update(frame);
+        CHECK(result.state == TrackState::Tracking);
+        if (!result.track) continue;
+        auto &t = *result.track;
+        CHECK(std::hypot(t.center.x - 128, t.center.y - 112) <= 2);
+        auto l = t.corners[0], r = t.corners[1];
+        CHECK(std::abs(std::hypot(r.x - l.x, r.y - l.y) / (72 * scale) - 1) <= .05);
+        CHECK(std::abs(std::atan2(l.y - r.y, r.x - l.x) * 180 / std::acos(-1.) + 2 * i) <= 3);
+    }
+}
+
+static void checkOcclusionRecovery() {
+    auto patch = cvtColor(blur(makeRandomBGR(61, 73, 46), {5, 5}), COLOR_BGR2GRAY);
+    ObjectTrackerOptions options;
+    options.texture.robustRecovery = true;
+    ObjectTracker tracker(options);
+    Rect box{36, 60, 73, 61};
+    Mat frame(180, 300, U8C1, Scalar::all(100));
+    auto place = [&](int x) {
+        auto dst = frame.roi({x, 60, 73, 61});
+        patch.copyTo(dst);
+    };
+    place(box.x);
+    CHECK(tracker.select(frame, box));
+    for (int i = 1; i <= 3; ++i) {
+        frame.setTo(Scalar::all(100));
+        place(box.x + i);
+        frame.roi({box.x + i, 60, 36, 30}).setTo(Scalar::all(240));
+        auto result = tracker.update(frame);
+        CHECK(result.state == TrackState::Tracking);
+        CHECK(result.track && std::abs(result.track->center.x - (72 + i)) < 2);
+    }
+    frame.setTo(Scalar::all(100));
+    CHECK(!tracker.update(frame).valid());
+    CHECK(!tracker.update(frame).valid());
+    // 干扰物保留大部分模板，仅替换左上角纹理。
+    place(180);
+    auto corner = frame.roi({180, 60, 36, 30});
+    patch.roi({37, 31, 36, 30}).copyTo(corner);
+    CHECK(!tracker.update(frame).valid());
+    place(180);
+    place(36);
+    CHECK(!tracker.update(frame).valid());
+    // 同一模板在另一位置旋转后再次出现，跨姿态候选也应拒绝。
+    auto rotated = getRotationMatrix2D({36, 30}, 60, 1.);
+    rotated.ptr<double>(0)[2] += 36;
+    rotated.ptr<double>(1)[2] += 60;
+    frame = warpAffine(patch, rotated, {300, 180}, INTER_LINEAR, BORDER_CONSTANT, Scalar::all(100));
+    place(180);
+    CHECK(!tracker.update(frame).valid());
+    frame.setTo(Scalar::all(100));
+    place(180);
+    auto unique = tracker.update(frame);
+    CHECK(unique.state == TrackState::Reacquired);
+    CHECK(unique.track && std::abs(unique.track->center.x - 216) < 1);
+
+    // 连续光流已经确认身份时，远处同款工件不能抢走轨迹。
+    place(36);
+    auto stable = tracker.update(frame);
+    CHECK(stable.state == TrackState::Tracking);
+    CHECK(stable.track && std::abs(stable.track->center.x - 216) < 1);
+    frame.setTo(Scalar::all(100));
+    place(180);
+    frame.roi({180, 60, 55, 61}).setTo(Scalar::all(240));
+    CHECK(!tracker.update(frame).valid());
+
+    for (auto pose : {Point2f{60, 1.5f}, Point2f{-90, .7f}, Point2f{90, 2.f}}) {
+        frame.setTo(Scalar::all(100));
+        CHECK(!tracker.update(frame).valid());
+        for (int i = 0; i < 2; ++i) {
+            auto m = getRotationMatrix2D({36, 30}, pose.x, pose.y);
+            m.ptr<double>(0)[2] += 114 + i;
+            m.ptr<double>(1)[2] += 60;
+            auto r = tracker.update(warpAffine(patch, m, {300, 180}));
+            CHECK(r.state == (i ? TrackState::Tracking : TrackState::Reacquired));
+            CHECK(r.track && std::hypot(r.track->corners[0].x - m.ptr<double>(0)[2],
+                                        r.track->corners[0].y - m.ptr<double>(1)[2]) < 2);
+        }
+    }
+}
+
+static void checkSmallRecovery() {
+    auto patch = cvtColor(blur(makeRandomBGR(61, 73, 107), {5, 5}), COLOR_BGR2GRAY);
+    ObjectTrackerOptions options;
+    options.texture.robustRecovery = true;
+    ObjectTracker tracker(options);
+    auto model = TargetModel::fromROI(patch, {0, 0, 73, 61});
+    for (int angle : {-60, 0, 30, 90}) {
+        tracker.setModel(model);
+        for (int i = 0; i < 3; ++i) {
+            auto m = getRotationMatrix2D({36, 30}, angle, .5);
+            auto a = m.ptr<double>(0), b = m.ptr<double>(1);
+            a[2] += 47 + i;
+            b[2] += 39;
+            auto r = tracker.update(warpAffine(patch, m, {192, 144}, INTER_LINEAR,
+                                                BORDER_CONSTANT, Scalar::all(100)));
+            CHECK(r.state == (i ? TrackState::Tracking : TrackState::Reacquired));
+            if (!r.track) continue;
+            CHECK(std::hypot(r.track->center.x - 83 - i, r.track->center.y - 69) < 1);
+            CHECK(std::hypot(r.track->corners[0].x - a[2], r.track->corners[0].y - b[2]) < 2);
+        }
+    }
+}
+
 int main() {
+    checkSmallRecovery();
+    checkOcclusionRecovery();
+    checkBlurredMotion();
+    checkSimilaritySearch();
     checkTextureSearch();
     checkColorBudget();
     checkPipeline();

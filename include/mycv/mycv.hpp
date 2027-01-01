@@ -34,6 +34,7 @@
 #include <mycv/imgproc/template_match.hpp>
 #include <mycv/imgproc/shape_match.hpp>
 
+#include <mycv/io/calibration.hpp>
 #include <mycv/io/image.hpp>
 #include <mycv/io/video.hpp>
 #include <mycv/highgui/highgui.hpp>

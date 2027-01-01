@@ -8,6 +8,8 @@ struct TextureSearchOptions {
     int interval = 1; // 全图搜索失败后，每隔 interval 帧再试
     int maxAttempts = 0; // 每次失锁允许的全图搜索次数，0 不限
     std::size_t maxWorkspaceBytes = 0; // 光流跟踪临时区上限，0 不限
+    bool searchSimilarity = false; // 按模板校正光流，普通搜索失败后尝试旋转和等比缩放
+    bool robustRecovery = false; // 包含相似变换搜索，增加遮挡核验和大范围全图搜索
 };
 
 enum class ObjectPath { Color, OpticalFlow, LocalSearch, GlobalSearch, Deferred, Expired };

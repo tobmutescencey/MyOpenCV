@@ -7,7 +7,8 @@
 
 int main(int argc, char **argv) try {
     if (argc < 4) {
-        std::cerr << "用法：sample_calibrate 每行内角点数 每列内角点数 方格边长mm [标定照片... "
+        std::cerr << "用法：sample_calibrate 每行内角点数 每列内角点数 方格边长mm [--save "
+                     "内参文件] [标定照片... "
                      "[--validate 验证照片...]]\n";
         return 1;
     }
@@ -26,7 +27,14 @@ int main(int argc, char **argv) try {
         size = {image.cols, image.rows};
         return mycv::findChessboardCorners(image, pattern, corners);
     };
-    if (argc == 4) {
+    int firstPhoto = 4;
+    std::string output;
+    if (argc > 4 && std::string(argv[4]) == "--save") {
+        if (argc < 6 || !*argv[5]) throw std::invalid_argument("请指定内参文件");
+        output = argv[5];
+        firstPhoto = 6;
+    }
+    if (argc == firstPhoto) {
         mycv::VideoCapture cap(0);
         if (!cap.isOpened()) throw std::runtime_error("无法打开摄像头");
         std::cout << "空格采纳当前角点，U 撤销，C 计算，Esc 或 Q 退出。不会保存照片。\n";
@@ -49,12 +57,13 @@ int main(int argc, char **argv) try {
         }
         mycv::destroyAllWindows();
     } else {
-        for (int i = 4; i < argc; ++i) {
+        for (int i = firstPhoto; i < argc; ++i) {
             if (std::string(argv[i]) == "--validate") {
                 if (validating || views.empty()) throw std::invalid_argument("请先指定标定照片");
                 validating = true;
                 continue;
             }
+            if (output == argv[i]) throw std::invalid_argument("内参文件与照片路径重复");
             if (validating && trainingPaths.count(argv[i]))
                 throw std::invalid_argument("标定与验证照片路径重复：" + std::string(argv[i]));
             if (detect(mycv::imread(argv[i]))) {
@@ -94,6 +103,7 @@ int main(int argc, char **argv) try {
         print("中心", report.center);
         print("边缘", report.edge);
     }
+    if (!output.empty()) mycv::saveCameraCalibration(output, {size, c, result.rms});
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
