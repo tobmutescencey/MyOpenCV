@@ -12,7 +12,8 @@ template <class A, class B> inline bool pixelOverlap(const A &a, const B &b) {
         return false;
     int i = 0, j = 0;
     while (i < a.rows && j < b.rows) {
-        auto x = a.ptr(i), y = b.ptr(j);
+        auto x = a.ptr(i);
+        auto y = b.ptr(j);
         if (before(x + wa, y))
             ++i;
         else if (before(y + wb, x))

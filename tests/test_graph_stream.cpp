@@ -18,12 +18,12 @@ const std::array steps{Step::gray(), Step::gaussian3(Gray), Step::binary(Smooth,
 struct Sink {
     std::array<Mat, Count> images;
     std::array<int, Count> next{};
-    bool fail = false;
+    size_t failAt = Count;
 };
 
 void collect(size_t node, int y, const uint8_t *row, size_t bytes, void *context) {
     auto &sink = *static_cast<Sink *>(context);
-    if (sink.fail) throw std::runtime_error("visitor failed");
+    if (sink.failAt == node) throw std::runtime_error("visitor failed");
     auto &image = sink.images.at(node);
     CHECK(!image.empty() && y == sink.next[node] && bytes == size_t(image.cols));
     std::memcpy(image.ptr(y), row, bytes);
@@ -35,6 +35,17 @@ void checkBranches(Size size, RowBackend backend) {
     CHECK(graph.canStreamGraph() && !graph.canStream());
     const auto plan = graph.streamPlan({backend});
     CHECK(plan.segments == 5);
+    CHECK(plan.reusedBytes == 3 * size_t(size.width));
+    CHECK(plan.historyOwner[Eroded] == Wide && plan.historyOwner[Wide] == Wide);
+    CHECK(plan.historyOwner[Bright] == Count);
+    CHECK(plan.rowOwner[Mask] == Bright && plan.rowOwner[Bright] == Bright);
+    CHECK(plan.rowOwner[Eroded] == Eroded && plan.rowOwner[Wide] == Wide);
+    const auto resources = graph.streamRequirements({backend});
+    CHECK(resources.currentRowBytes == 4 * size_t(size.width));
+    CHECK(resources.historyBytes == 4 * size_t(size.width));
+    CHECK(resources.workspaceBytes == resources.currentRowBytes + resources.historyBytes +
+                                          resources.executionTableBytes +
+                                          resources.alignmentPaddingBytes);
     CHECK(plan.delayRows[Smooth] == 1 && plan.delayRows[Bright] == 1);
     CHECK(plan.delayRows[Eroded] == 2 && plan.delayRows[Wide] == 2);
     const ImageGraphPlan shortGraph(Size{size.width, 1}, steps, {Smooth, Eroded, Bright, Wide});
@@ -52,6 +63,15 @@ void checkBranches(Size size, RowBackend backend) {
         CHECK(work.usedBytes() <= plan.workspaceBytes);
         CHECK_THROWS(stream.finish());
         CHECK_THROWS(stream.pushRow(nullptr, 0));
+        // 在借用者回调中断，拥有者尚未轮换。短图会在排空阶段触发。
+        auto partial = makeRandomBGR(size.height, size.width, 36);
+        sink.failAt = Eroded;
+        CHECK(throwsAs<std::runtime_error>([&] {
+            stream.pushRows(ConstImageView(partial));
+            stream.finish();
+        }));
+        CHECK_THROWS(stream.finish());
+        sink.failAt = Count;
         auto kernel = getStructuringElement(MORPH_RECT, {3, 3});
         for (int frame = 0; frame < 2; ++frame) {
             auto input = makeRandomBGR(size.height, size.width + 2, frame + 70)
@@ -126,6 +146,32 @@ void compareJoin(Size size, const std::array<Step, N> &nodes, size_t expectedDel
     CHECK(memory.front() == 0xa5 && memory.back() == 0xa5);
 }
 
+// 两条分支的末端均只送往该汇合点，回调顺序就是输入到达顺序。
+void checkWaitingPeak(Size size, const std::array<Step, 6> &nodes, size_t left, size_t right,
+                      size_t expected) {
+    const ImageGraphPlan graph(size, nodes, {left, right, 5});
+    const auto plan = graph.streamPlan();
+    CHECK(plan.waitingRows[5] == expected);
+    CHECK(graph.streamRequirements().waitingBytes == expected * size.width);
+    struct Trace {
+        size_t left;
+        int balance = 0, peak = 0;
+    } trace{left};
+    auto count = [](size_t node, int, const uint8_t *, size_t, void *context) {
+        if (node == 5) return;
+        auto &t = *static_cast<Trace *>(context);
+        t.balance += node == t.left ? 1 : -1;
+        t.peak = std::max(t.peak, std::abs(t.balance));
+    };
+    std::vector<uint8_t> storage(plan.workspaceBytes);
+    Workspace work(storage.data(), storage.size());
+    auto stream = graph.makeGraphStream(work, count, &trace);
+    auto input = makeRandomBGR(size.height, size.width, 91);
+    stream.pushRows(ConstImageView(input));
+    stream.finish();
+    CHECK(trace.balance == 0 && size_t(trace.peak) == plan.waitingRows[5]);
+}
+
 void checkJoins() {
     const std::array direct{Step::gray(), Step::gaussian3(0), Step::subtract(0, 1)};
     constexpr Size size{640, 480};
@@ -144,12 +190,40 @@ void checkJoins() {
     for (int h : {1, 2, 3, 4, 5, 13, 23}) {
         const Size frame{35, h};
         compareJoin(frame, direct, 1);
+        // 两个阈值段共用一行。先到的一路须在另一段覆盖前复制到等待槽。
+        const std::array fork{Step::gray(), Step::gaussian3(0), Step::binary(1, 85),
+                              Step::binary(1, 165), Step::subtract(2, 3)};
+        const auto shared = ImageGraphPlan(frame, fork, {4}).streamPlan();
+        CHECK(shared.rowOwner[2] == shared.rowOwner[3] && shared.reusedBytes == 35);
+        CHECK(shared.waitingRows[4] && shared.dispatchDepth[4] == 3);
+        compareJoin(frame, fork, 1);
+        // 三个首级共享同一输入。借用段内部的第二级仍单独轮换。
+        const std::array fan{Step::gray(), Step::gaussian3(0), Step::erode3(1),
+                             Step::erode3(0), Step::dilate3(0), Step::subtract(4, 3),
+                             Step::subtract(5, 2)};
+        const ImageGraphPlan fanGraph(frame, fan, {6});
+        const auto fanPlan = fanGraph.streamPlan();
+        CHECK(fanPlan.historyOwner[2] == 4 && fanPlan.historyOwner[3] == 4);
+        CHECK(fanGraph.streamRequirements().historyBytes == 4 * size_t(frame.width));
+        compareJoin(frame, fan, 2);
         compareJoin(frame, std::array{Step::gray(), Step::subtract(0, 0)}, 0);
         compareJoin(frame, std::array{Step::gray(), Step::gaussian3(0), Step::subtract(1, 0),
                                       Step::binary(2, 15)}, 1);
         // 两条等延迟分支。排空第一段时，另一段尚未提交尾部两行。
-        compareJoin(frame, std::array{Step::gray(), Step::gaussian3(0), Step::erode3(1),
-                                      Step::erode3(0), Step::gaussian3(3), Step::subtract(2, 4)}, 2);
+        const std::array separate{Step::gray(), Step::gaussian3(0), Step::erode3(1),
+                                  Step::erode3(0), Step::gaussian3(3), Step::subtract(2, 4)};
+        checkWaitingPeak(frame, separate, 2, 4, std::min(h, 2));
+        compareJoin(frame, separate, 2);
+        // 共享的两级平滑延迟不造成两侧的行差。
+        const std::array gradient{Step::gray(), Step::gaussian3(0), Step::gaussian3(1),
+                                  Step::erode3(2), Step::dilate3(2), Step::subtract(4, 3)};
+        checkWaitingPeak(frame, gradient, 4, 3, 1);
+        compareJoin(frame, gradient, 3);
+        // 先发的阈值分支可比三级滤波多领先一行。
+        const std::array skew{Step::gray(), Step::binary(0, 80), Step::gaussian3(0),
+                              Step::erode3(2), Step::dilate3(3), Step::subtract(1, 4)};
+        checkWaitingPeak(frame, skew, 1, 4, std::min(h, 4));
+        compareJoin(frame, skew, 3);
         // 先汇合，再进入下游邻域核，与另一条路径再次汇合。
         compareJoin(frame, std::array{Step::gray(), Step::binary(0, 120), Step::gaussian3(0),
                                       Step::erode3(2), Step::subtract(1, 3), Step::dilate3(4),
@@ -214,11 +288,11 @@ void checkRecovery() {
     sink.images[Bright].create(1, 11, U8C1);
     Workspace work;
     auto stream = graph.makeGraphStream(work, collect, &sink);
-    sink.fail = true;
+    sink.failAt = Bright;
     stream.pushRows(ConstImageView(input));
     CHECK_THROWS(stream.finish());
     CHECK_THROWS(stream.pushRows(ConstImageView(input)));
-    sink.fail = false;
+    sink.failAt = Count;
     stream.reset();
     stream.pushRows(ConstImageView(input));
     stream.finish();

@@ -193,6 +193,10 @@ RowPipeline::RowPipeline(Size size, std::initializer_list<RowStep> steps, Worksp
 
 RowPipeline::RowPipeline(Size size, RowStepRange steps, Workspace &workspace, RowVisitor visit,
                          void *context, RowPipelineOptions options)
+    : RowPipeline(size, steps, workspace, visit, context, options, SharedRows()) {}
+
+RowPipeline::RowPipeline(Size size, RowStepRange steps, Workspace &workspace, RowVisitor visit,
+                         void *context, RowPipelineOptions options, SharedRows shared)
     : size_(size), plan_(planRowPipeline(size, steps, options)),
       stages_(WorkspaceAccess::get(workspace)), buffer_(WorkspaceAccess::get(workspace)),
       visit_(visit), context_(context), measureTime_(options.measureTime) {
@@ -201,11 +205,25 @@ RowPipeline::RowPipeline(Size size, RowStepRange steps, Workspace &workspace, Ro
     lighting_ = steps.begin()->lighting;
     stages_.reserve(plan_.stages);
     compile(size, steps, &stages_);
-    buffer_.resize(plan_.bufferedRows * size.width);
+    if (shared.current) {
+        MYCV_ASSERT(plan_.bufferedRows == 1 && !shared.history);
+        current_ = shared.current;
+        return;
+    }
+    auto rows = plan_.bufferedRows;
+    if (shared.history) {
+        auto &first = stages_.front();
+        const auto &owner = shared.history->stages_.front();
+        MYCV_ASSERT(neighborhood(first.op) && neighborhood(owner.op) && !owner.readsSharedHistory);
+        first.readsSharedHistory = true;
+        first.source = &owner.history;
+        rows -= 2;
+    }
+    buffer_.resize(rows * size.width);
     current_ = buffer_.data();
     auto next = current_ + size.width;
     for (auto &stage : stages_) {
-        if (!neighborhood(stage.op)) continue;
+        if (!neighborhood(stage.op) || stage.readsSharedHistory) continue;
         stage.history.older = next;
         stage.history.last = next + size.width;
         next += 2 * size_t(size.width);
@@ -261,7 +279,14 @@ void RowPipeline::pushRow(const uint8_t *row, size_t bytes) {
     CallGuard guard(busy_, measureTime_ ? &stats_.elapsedNs : nullptr);
     stopped_ = true;
     auto &s = stages_.front();
-    if (s.op == RowOp::HsvMask) {
+    if (s.readsSharedHistory) {
+        // 同源分支依次执行，最后一个分支才覆盖最旧行并轮换历史。
+        const int y = int(stats_.inputRows);
+        if (y) {
+            apply(s, y == 1 ? row : s.source->older, s.source->last, row, current_);
+            process(y - 1, 1);
+        }
+    } else if (s.op == RowOp::HsvMask) {
         detail::hsvMaskRow(row, current_, size_.width, range_, lighting_);
         process(int(stats_.inputRows), 1);
     } else if (s.op == RowOp::BgrToGray) {
@@ -299,8 +324,9 @@ void RowPipeline::finish() {
     for (size_t i = 0; i < stages_.size(); ++i) {
         auto &s = stages_[i];
         if (!neighborhood(s.op)) continue;
-        auto edge = size_.height == 1 ? s.history.last : s.history.older;
-        apply(s, edge, s.history.last, edge, current_);
+        const auto &history = s.readsSharedHistory ? *s.source : s.history;
+        auto edge = size_.height == 1 ? history.last : history.older;
+        apply(s, edge, history.last, edge, current_);
         process(size_.height - 1, i + 1);
     }
 }

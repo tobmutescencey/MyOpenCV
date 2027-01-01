@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mycv/core/arithm.hpp>
@@ -67,8 +69,12 @@ using GraphRowVisitor = void (*)(size_t node, int y, const uint8_t *row, size_t 
 
 template <size_t N> struct GraphStreamPlan {
     size_t segments = 0;
+    size_t reusedBytes = 0; // 相对逐段独占节省的行字节数
+    std::array<size_t, N> rowOwner{}; // 段末节点索引，非流水线段为 N
+    std::array<size_t, N> historyOwner{}; // 首级邻域的历史行拥有者，其他段为 N
+    std::array<size_t, N> dispatchDepth{};
     std::array<size_t, N> waitingRows{}; // 汇合节点独占的等待槽数，其余为零
-    size_t workspaceBytes = 0; // 各段同时存活，包含每段的最坏对齐开销
+    size_t workspaceBytes = 0; // 复用后上界，包含每段的最坏对齐开销
     std::array<size_t, N> delayRows{}; // 从外部输入到各节点的累计延迟
 };
 
@@ -131,21 +137,17 @@ template <size_t N> class ImageGraphPlan {
         r.planObjectBytes = sizeof(*this);
         r.executorObjectBytes = sizeof(ImageGraphStream<N>);
         r.arenaBytes = r.workspaceBytes = plan.workspaceBytes;
-        std::array<size_t, N> depth{};
         for (size_t i = 0; i < N; ++i) {
             if (plan.waitingRows[i]) {
-                const auto &s = steps_[i];
-                depth[i] = 1 + std::max(depth[s.input_], depth[s.right_]);
                 r.waitingBytes += plan.waitingRows[i] * input_.width;
             } else if (segmentFirst_[i] != N) {
-                const auto &first = steps_[segmentFirst_[i]];
-                depth[i] = first.root() ? 1 : 1 + depth[first.input_];
                 const auto part = planRowPipeline(input_, segment(i), options);
-                r.currentRowBytes += input_.width;
-                r.historyBytes += (part.bufferedRows - 1) * input_.width;
+                if (plan.rowOwner[i] == i) r.currentRowBytes += input_.width;
+                const auto shared = plan.historyOwner[i] != N && plan.historyOwner[i] != i;
+                r.historyBytes += (part.bufferedRows - 1 - (shared ? 2 : 0)) * input_.width;
                 r.executionTableBytes += part.stages * RowPipeline::stageBytes();
             }
-            r.maxDispatchDepth = std::max(r.maxDispatchDepth, depth[i]);
+            r.maxDispatchDepth = std::max(r.maxDispatchDepth, plan.dispatchDepth[i]);
         }
         r.alignmentPaddingBytes = r.workspaceBytes - r.waitingBytes - r.historyBytes -
                                   r.currentRowBytes - r.executionTableBytes;
@@ -173,40 +175,66 @@ template <size_t N> class ImageGraphPlan {
     GraphStreamPlan<N> streamPlan(RowPipelineOptions options = {}) const {
         MYCV_ASSERT(streamable_);
         GraphStreamPlan<N> plan;
+        plan.rowOwner.fill(N);
+        plan.historyOwner.fill(N);
+        auto &depth = plan.dispatchDepth;
+        bool hasJoin = false;
         for (size_t i = 0; i < N; ++i) {
             const auto &s = steps_[i];
             if (!needed_[i]) continue;
             const auto prior = s.root() ? 0 : plan.delayRows[s.input_];
             if (s.op_ == Op::Subtract) {
-                const auto other = plan.delayRows[s.right_];
-                const auto delay = std::max(prior, other);
-                plan.delayRows[i] = delay;
-                // 正常推送时两路最多相差 |d1-d2|+1 行，排空时最多还剩 max(d1,d2) 行。
-                size_t slots = std::max(delay, delay - std::min(prior, other) + 1);
-                // 同源直连时，子段先处理该行，随后才向汇合节点提交原行。
-                const auto direct = [&](size_t parent, size_t child) {
-                    const auto first = segmentFirst_[child];
-                    return first != N && !steps_[first].root() && steps_[first].input_ == parent;
-                };
-                if (s.input_ == s.right_ || direct(s.input_, s.right_) ||
-                    direct(s.right_, s.input_))
-                    slots = std::max(size_t(1), delay - std::min(prior, other));
-                slots = std::min(slots, size_t(input_.height));
-                plan.waitingRows[i] = slots;
-                MYCV_ASSERT(slots <= std::numeric_limits<size_t>::max() / size_t(input_.width));
-                const auto bytes = slots * size_t(input_.width);
-                MYCV_ASSERT(bytes <= std::numeric_limits<size_t>::max() - plan.workspaceBytes);
-                plan.workspaceBytes += bytes;
+                depth[i] = 1 + std::max(depth[s.input_], depth[s.right_]);
+                plan.delayRows[i] = std::max(prior, plan.delayRows[s.right_]);
+                hasJoin = true;
                 continue;
             }
             plan.delayRows[i] = prior + rowOperatorTraits(rows_[i].op).delayRows();
             if (segmentFirst_[i] == N) continue;
             const auto part = planRowPipeline(input_, segment(i), options);
+            const auto &first = steps_[segmentFirst_[i]];
+            depth[i] = first.root() ? 1 : 1 + depth[first.input_];
+            // 邻域段会把当前行轮换进历史，必须独占。其余段暂记为 N，逆序分配。
+            if (part.bufferedRows > 1) plan.rowOwner[i] = i;
             MYCV_ASSERT(part.workspaceBytes <=
                         std::numeric_limits<size_t>::max() - plan.workspaceBytes);
             plan.workspaceBytes += part.workspaceBytes;
             ++plan.segments;
         }
+        // 每条转发边严格增加深度。同步递归和逐段 finish 都在返回后才进入
+        // 下一个同深度段。逆序构造时先分配拥有者，借用段仅在 pushRow 内使用。
+        std::array<size_t, N + 1> owner;
+        owner.fill(N);
+        for (size_t i = N; i-- > 0;) {
+            if (segmentFirst_[i] == N || plan.rowOwner[i] == i) continue;
+            auto &slot = owner[depth[i]];
+            if (slot == N) {
+                slot = i;
+            } else {
+                plan.workspaceBytes -= input_.width;
+                plan.reusedBytes += input_.width;
+            }
+            plan.rowOwner[i] = slot;
+        }
+        // 同一父节点按声明顺序分发行。最后一个直接邻域消费者负责轮换，
+        // 其余消费者只读两行历史。仅共享首级，后续级的输入可能不同。
+        owner.fill(N);
+        for (size_t i = N; i-- > 0;) {
+            const auto first = segmentFirst_[i];
+            if (first == N ||
+                rowOperatorTraits(rows_[first].op).access != AccessPattern::Neighborhood)
+                continue;
+            auto &slot = owner[steps_[first].input_];
+            if (slot == N) {
+                slot = i;
+            } else {
+                const auto bytes = 2 * size_t(input_.width);
+                plan.workspaceBytes -= bytes;
+                plan.reusedBytes += bytes;
+            }
+            plan.historyOwner[i] = slot;
+        }
+        if (hasJoin) planWaitingRows(plan);
         return plan;
     }
 
@@ -276,6 +304,72 @@ template <size_t N> class ImageGraphPlan {
 
   private:
     friend class ImageGraphStream<N>;
+    // 规划与执行必须使用相同的深度优先分发顺序。
+    void connectEdges(std::array<size_t, N + 1> &firstChild,
+                      std::array<size_t, 2 * N> &sibling) const {
+        firstChild.fill(2 * N);
+        // 边号 2*i 和 2*i+1 分别表示节点 i 的左右输入。逆序头插保证声明顺序。
+        auto connect = [&](size_t parent, size_t edge) {
+            sibling[edge] = firstChild[parent];
+            firstChild[parent] = edge;
+        };
+        for (size_t i = N; i-- > 0;) {
+            if (needed_[i] && steps_[i].op_ == Op::Subtract) {
+                connect(steps_[i].right_, 2 * i + 1);
+                connect(steps_[i].input_, 2 * i);
+            } else if (segmentFirst_[i] != N) {
+                const auto &step = steps_[segmentFirst_[i]];
+                connect(step.root() ? N : step.input_, 2 * i);
+            }
+        }
+    }
+
+    void planWaitingRows(GraphStreamPlan<N> &plan) const {
+        std::array<size_t, N + 1> firstChild;
+        std::array<size_t, 2 * N> sibling;
+        connectEdges(firstChild, sibling);
+        std::array<int, N> balance{}; // 左路到达数减右路到达数
+        const auto &delay = plan.delayRows;
+        // 最长路径首次产出后，后续每次输入在每条边上都产生一次相同顺序的
+        // 事件。省略稳态重复，不改变两侧差值或排空时各段剩余的行数。
+        const auto height = std::min(size_t(input_.height),
+                                     1 + *std::max_element(delay.begin(), delay.end()));
+        auto forward = [&](auto &&self, size_t parent, size_t y) -> void {
+            for (auto edge = firstChild[parent]; edge != 2 * N; edge = sibling[edge]) {
+                const auto i = edge / 2;
+                if (steps_[i].op_ == Op::Subtract) {
+                    const int delta = edge % 2 ? -1 : 1;
+                    balance[i] += delta;
+                    const auto pending = size_t(std::abs(balance[i]));
+                    plan.waitingRows[i] = std::max(plan.waitingRows[i], pending);
+                    // 当前侧仍领先时仅入队，否则配对并交付当前行。
+                    if (balance[i] * delta <= 0) self(self, i, y);
+                } else {
+                    const auto local = delay[i] - (parent == N ? 0 : delay[parent]);
+                    if (y >= local) self(self, i, y - local);
+                }
+            }
+        };
+        for (size_t y = 0; y < height; ++y)
+            forward(forward, N, y);
+        // 与 finish 一致，按声明顺序补齐每段尚未交付的末行。
+        for (size_t i = 0; i < N; ++i) {
+            if (segmentFirst_[i] == N) continue;
+            const auto &step = steps_[segmentFirst_[i]];
+            const auto local = delay[i] - (step.root() ? 0 : delay[step.input_]);
+            for (size_t y = height - std::min(height, local); y < height; ++y)
+                forward(forward, i, y);
+        }
+        constexpr auto max = std::numeric_limits<size_t>::max();
+        for (size_t i = 0; i < N; ++i) {
+            if (!needed_[i] || steps_[i].op_ != Op::Subtract) continue;
+            const auto slots = plan.waitingRows[i];
+            MYCV_ASSERT(balance[i] == 0 && slots > 0);
+            MYCV_ASSERT(slots <= (max - plan.workspaceBytes) / size_t(input_.width));
+            plan.workspaceBytes += slots * size_t(input_.width);
+        }
+    }
+
     RowStepRange segment(size_t last) const {
         const auto first = segmentFirst_[last];
         return {rows_.data() + first, last - first + 1};
@@ -475,28 +569,24 @@ template <size_t N> class ImageGraphStream {
         : size_(graph.input_), visit_(visit), context_(context) {
         MYCV_ASSERT(graph.canStreamGraph() && visit);
         const auto plan = graph.streamPlan(options);
-        firstChild_.fill(2 * N);
-        // 边号 2*i 和 2*i+1 分别表示节点 i 的左右输入。逆序头插保证声明顺序。
-        auto connect = [&](size_t parent, size_t edge) {
-            sibling_[edge] = firstChild_[parent];
-            firstChild_[parent] = edge;
-        };
+        graph.connectEdges(firstChild_, sibling_);
         for (size_t i = N; i-- > 0;) {
             links_[i] = {this, i, graph.keep_[i]};
             if (plan.waitingRows[i]) {
-                const auto &s = graph.steps_[i];
-                connect(s.right_, 2 * i + 1);
-                connect(s.input_, 2 * i);
                 stages_[i].template emplace<detail::SubtractRows>(work, size_.width,
                                                                   plan.waitingRows[i]);
                 continue;
             }
             const auto first = graph.segmentFirst_[i];
             if (first == N) continue;
-            const auto &step = graph.steps_[first];
-            connect(step.root() ? N : step.input_, 2 * i);
-            stages_[i].template emplace<RowPipeline>(size_, graph.segment(i), work, deliver,
-                                                     &links_[i], options);
+            const auto owner = plan.rowOwner[i];
+            RowPipeline::SharedRows shared;
+            if (owner != i) shared.current = std::get<RowPipeline>(stages_[owner]).current_;
+            const auto history = plan.historyOwner[i];
+            if (history != N && history != i)
+                shared.history = &std::get<RowPipeline>(stages_[history]);
+            stages_[i].template emplace<RowPipeline>(
+                size_, graph.segment(i), work, deliver, &links_[i], options, shared);
         }
     }
 

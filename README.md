@@ -22,7 +22,7 @@ cmake --build build/headless --target sample_row_pipeline sample_graph_join test
 | 示例 | 处理过程 | 内存读数 |
 |---|---|---|
 | [逐行提取连通域](samples/row_pipeline.cpp) | 灰度、高斯、阈值、腐蚀、膨胀，再统计质心 | 输入行、滤波和连通域共用 32,379 B Arena |
-| [灰度差分](samples/graph_join.cpp) | 原灰度减去平滑结果，负值截为零 | 滤波和汇合工作区上界 3,262 B，包含一个等待槽 |
+| [灰度差分与形态学梯度](samples/graph_join.cpp) | 灰度减平滑结果，以及两次平滑后膨胀减腐蚀 | 工作区上界分别为 3,262 B 和 6,541 B，各含一个等待槽 |
 
 两项统计范围不同，均未计入对象、调用栈和回调保留的结果。评估整机 RAM 时请按[设备预算清单](docs/performance.md#如何验证设备预算)逐项核对。
 

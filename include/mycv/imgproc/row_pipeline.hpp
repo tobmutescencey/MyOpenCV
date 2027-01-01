@@ -115,11 +115,21 @@ std::size_t rowPipelineWorkspaceBytes(Size size, std::initializer_list<RowStep> 
 // 首步为 BgrToGray 或 HsvMask 时输入 U8C3，否则输入 U8C1。工作区在对象生存期内独占。
 // 所有邻域算子均为 3×3。Sobel 输出饱和到 [0,255] 的单向梯度。
 class RowPipeline {
+    template <std::size_t> friend class ImageGraphStream;
+    // 同步图调度器可借用同深度的当前行或同源首级的历史行。
+    struct SharedRows {
+        explicit SharedRows() = default;
+        uint8_t *current = nullptr;
+        const RowPipeline *history = nullptr;
+    };
+
   public:
     RowPipeline(Size size, std::initializer_list<RowStep> steps, Workspace &workspace,
                 RowVisitor visit, void *context = nullptr, RowPipelineOptions options = {});
     RowPipeline(Size size, RowStepRange steps, Workspace &workspace, RowVisitor visit,
                 void *context = nullptr, RowPipelineOptions options = {});
+    RowPipeline(Size size, RowStepRange steps, Workspace &workspace, RowVisitor visit,
+                void *context, RowPipelineOptions options, SharedRows shared);
     RowPipeline(const RowPipeline &) = delete;
     RowPipeline &operator=(const RowPipeline &) = delete;
     static constexpr std::size_t stageBytes() noexcept { return sizeof(Stage); }
@@ -143,10 +153,11 @@ class RowPipeline {
         union {
             History history{};
             Transform custom;
+            const History *source;
         };
         RowOp op;
         uint8_t threshold = 0;
-        bool binary = false, inverse = false;
+        bool binary = false, inverse = false, readsSharedHistory = false;
     };
     friend RowPipelinePlan planRowPipeline(Size, RowStepRange, RowPipelineOptions);
     static RowPipelinePlan compile(Size size, RowStepRange steps, std::pmr::vector<Stage> *output);

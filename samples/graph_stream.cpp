@@ -15,6 +15,7 @@ int main() {
     std::printf("%zu segments, full outputs arena %zu B, streaming workspace budget %zu B\n",
                 plan.segments, graph.layout().bytes(), plan.workspaceBytes);
 
+    std::printf("shared rows save %zu B compared with private rows\n", plan.reusedBytes);
     const auto frame = graph.frameRequirements();
     const auto rows = graph.streamRequirements();
     const auto statsLayout = graph.layout().stats();
