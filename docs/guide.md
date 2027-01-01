@@ -6,11 +6,13 @@
 
 | 想完成的任务 | 建议阅读顺序 | 可运行入口 |
 |---|---|---|
+| 用最少代码处理第一张图 | [独立应用示例](build.md#处理第一张图像) → [输出复用](imgproc.md#输出复用与滤波深度) | [输入样图](../data/test_color.ppm) |
+| 在有限内存中处理视频帧 | [借用外部像素](core.md#借用外部像素) → [固定临时内存预算](core.md#固定临时内存预算) | [工作区测试](../tests/test_workspace.cpp) |
+| 从采集端逐行处理图像 | [颜色筛选](imgproc.md#hsv-转换与颜色筛选) → [行流水线](streaming.md) | [sample_row_pipeline](../samples/row_pipeline.cpp) |
 | 用连续匹配点估计相机轨迹 | [特征匹配](features.md) → [双视图几何](geometry.md) → [固定地图里程计](geometry.md#单目视觉里程计) | [test_odometry](../tests/test_odometry.cpp) |
 | 估计相机姿态并对齐 IMU 时间 | [视觉与惯性姿态融合](attitude.md) → [联合标定](attitude.md#相机与-imu-联合标定) | [sample_attitude](../samples/attitude.cpp) |
 | 把像素位置换成平面距离和速度 | [相机标定](camera.md) → [工作平面](spatial.md) → [运动估计](planar-motion.md) | [sample_planar_motion](../samples/planar_motion.cpp) |
 | 识别并跟踪一个目标 | [目标标记与跟踪](perception.md) → [匹配与跟踪实验](matching-tracking.md) | [sample_texture_replay](../samples/texture_replay.cpp) |
-| 从采集端逐行处理图像 | [颜色筛选](imgproc.md#hsv-转换与颜色筛选) → [行流水线](streaming.md) | [sample_row_pipeline](../samples/row_pipeline.cpp) |
 | 评估视觉跟随闭环 | [坐标系与长度单位](spatial.md#坐标系与长度单位) → [伺服仿真](servo.md) | [sample_servo](../samples/servo.cpp) |
 | 评估内存或定位耗时 | [架构](architecture.md) → [资源预算](performance.md) → [性能报告](benchmarks/README.md) | [基准命令](build.md#编译与测试) |
 

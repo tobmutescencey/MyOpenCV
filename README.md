@@ -1,8 +1,24 @@
 # MyOpenCV
 
-面向机器人视觉的 C++17 静态库。提供相机几何、特征匹配、目标跟踪、姿态估计和低内存图像处理。可在没有 OpenCV 的环境中构建和运行独立测试。
+**MyOpenCV 是面向资源受限平台的低内存 C++17 机器视觉库。** 常用操作封装为可以独立调用、相互组合的基础模块。应用可以先用默认接口跑通流程，再按设备预算复用缓冲区、限制临时内存或逐行处理图像。
 
 [文档索引](docs/guide.md) · [构建与接入](docs/build.md) · [示例源码](samples/) · [性能报告](docs/benchmarks/README.md) · [技术路线](docs/roadmap.md)
+
+## 核心设计
+
+- **低内存**。优先减少整帧中间图和重复分配。以 1280×720 彩色图转灰度并降采样为例，预分配输出后，融合操作的首次新增堆内存峰值从 947,232 B 降到 26,880 B。[查看测量条件](docs/architecture.md#分步调用和行内融合)
+- **适配资源受限平台**。可借用[外部像素缓冲区](docs/core.md#借用外部像素)，为支持的算子指定[固定工作区](docs/core.md#固定临时内存预算)。核心库可独立构建，使用内存中的图像无需窗口、摄像头或 OpenCV。
+- **基础模块简单易用**。同一个操作既能直接返回结果，也能在连续处理时复用调用方的存储。例如，输入 `bgr` 为三通道 8 位图像时，可直接得到半分辨率灰度图。
+
+```cpp
+#include <mycv/video/tracking.hpp>
+
+mycv::Mat halfGray(const mycv::Mat &bgr) {
+    return mycv::pyrDownGray(bgr);
+}
+```
+
+连续处理可在循环外保留 `dst`，每帧调用 `mycv::pyrDownGray(bgr, dst)`。需要限制临时内存时，再传入第三个参数 `Workspace`。[完整示例与预算](docs/architecture.md#一段可运行的预算验证)
 
 ## 快速开始
 
@@ -11,10 +27,15 @@
 ```bash
 cmake -S . -B build/headless -DCMAKE_BUILD_TYPE=Release \
   -DMYCV_GUI=OFF -DMYCV_FFMPEG=OFF -DMYCV_BUILD_COMPARE_TESTS=OFF
-cmake --build build/headless --target sample_planar_motion test_odometry -j4
+cmake --build build/headless --target sample_row_pipeline sample_planar_motion test_odometry -j4
+./build/headless/sample_row_pipeline
 ./build/headless/sample_planar_motion
 (cd build/headless && ctest -R '^test_odometry$' --output-on-failure)
 ```
+
+[逐行处理示例](samples/row_pipeline.cpp)将灰度转换、高斯滤波、二值化、腐蚀和膨胀串联起来，再把输出行交给连通域分析。在本次桌面构建中，640×480 输入只需缓存 7 行，滤波流水线的工作区为 4,583 B。连通域分析、输入行和对象本身的内存另计。
+
+## 视觉导航
 
 [平面运动示例](docs/planar-motion.md)模拟固定相机观察移动目标。最后一帧给出目标速度和 300 ms 后的预测位置，单位分别为 mm/s 和 mm。
 
@@ -23,8 +44,6 @@ frame 30  v=(60.00, -30.00) mm/s  +300 ms=(78.00, -39.00) mm
 ```
 
 [test_odometry](tests/test_odometry.cpp) 单独验证移动相机的合成轨迹。需要完整测试、图像处理示例或链接到自己的程序时，参阅[构建指南](docs/build.md)。
-
-## 视觉导航
 
 | 手里的数据 | 需要的结果 | 入口 |
 |---|---|---|
