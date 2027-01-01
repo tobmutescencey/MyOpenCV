@@ -114,7 +114,93 @@ static void checkPipeline() {
     CHECK(norm(dst, blur(pyrDownGray(src), {5, 5}), NORM_INF) == 0);
 }
 
+// 穷举物理地址顺序。固定顺序后，每块左移到满足所有前驱约束的最早对齐位置
+// 不会增加任何后继的偏移，因此最小值覆盖所有最优布局。仅用于小尺寸测试。
+using Blocks = std::array<BufferLifetime, 6>;
+static size_t optimalBytes(const Blocks &blocks) {
+    std::array<size_t, 6> order{0, 1, 2, 3, 4, 5};
+    size_t best = SIZE_MAX;
+    do {
+        size_t total = 0;
+        std::array<size_t, 6> ends{};
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            const auto &a = blocks[order[i]];
+            size_t pos = 0;
+            for (size_t j = 0; j < i; ++j) {
+                const auto &b = blocks[order[j]];
+                if (a.begin < b.end && b.begin < a.end) pos = std::max(pos, ends[j]);
+            }
+            while (pos % a.alignment) ++pos;
+            ends[i] = pos + a.bytes;
+            total = std::max(total, ends[i]);
+            if (total >= best) break;
+        }
+        best = std::min(best, total);
+    } while (std::next_permutation(order.begin(), order.end()));
+    return best;
+}
+
+static void checkStrategies() {
+    using S = PlanningStrategy;
+    CHECK(MemoryPlan<0>({}).stats().efficiency == 1.0);
+    const Blocks example{{{1, 1, 0, 1}, {8, 8, 0, 3}, {1, 1, 1, 2},
+                          {1, 1, 2, 3}, {1, 1, 3, 4}, {1, 1, 4, 5}}};
+    CHECK(MemoryPlan(example).bytes() == 16);
+    CHECK(MemoryPlan(example, S::LargestFirst).bytes() == 9);
+    CHECK(MemoryPlan(example, S::LongestLifetimeFirst).bytes() == 9);
+    CHECK(optimalBytes(example) == 9);
+    std::array<size_t, 5> totals{};
+    size_t lowerTotal = 0;
+    std::mt19937 rng(451);
+    for (int trial = 0; trial < 200; ++trial) {
+        Blocks blocks;
+        for (auto &b : blocks) {
+            const size_t t = rng() % 6;
+            b = {1 + rng() % 20, size_t(1) << (rng() % 4), t, t + 1 + rng() % 4};
+        }
+        const auto optimum = optimalBytes(blocks);
+        size_t lower = 0, best = SIZE_MAX;
+        for (size_t t = 0; t < 10; ++t) {
+            size_t sum = 0;
+            for (auto b : blocks)
+                if (b.begin <= t && t < b.end) sum += b.bytes;
+            lower = std::max(lower, sum);
+        }
+        lowerTotal += lower;
+        totals.back() += optimum;
+        size_t index = 0;
+        for (auto strategy : {S::FirstFit, S::LargestFirst, S::LongestLifetimeFirst,
+                              S::BestOfHeuristics}) {
+            const MemoryPlan plan(blocks, strategy);
+            totals[index++] += plan.bytes();
+            const auto stats = plan.stats();
+            CHECK(lower <= optimum && optimum <= plan.bytes());
+            CHECK(stats.plannedBytes == plan.bytes() && stats.lowerBoundBytes == lower);
+            CHECK(stats.overheadBytes == plan.bytes() - lower);
+            CHECK(stats.efficiency == double(lower) / plan.bytes());
+            if (strategy == S::BestOfHeuristics) CHECK(plan.bytes() == best);
+            best = std::min(best, plan.bytes());
+            for (size_t i = 0; i < blocks.size(); ++i) {
+                const auto &a = blocks[i];
+                CHECK(plan.offset(i) % a.alignment == 0 && plan.offset(i) + a.bytes <= plan.bytes());
+                for (size_t j = 0; j < i; ++j) {
+                    const auto &b = blocks[j];
+                    if (a.begin < b.end && b.begin < a.end)
+                        CHECK(plan.offset(i) + a.bytes <= plan.offset(j) ||
+                              plan.offset(j) + b.bytes <= plan.offset(i));
+                }
+            }
+        }
+    }
+    const char *names[] = {"FirstFit", "LargestFirst", "LongestLifetimeFirst",
+                           "BestOfHeuristics", "Optimal"};
+    for (size_t i = 0; i < totals.size(); ++i)
+        std::printf("%s: total=%zu lower=%zu efficiency=%.2f%%\n", names[i], totals[i],
+                    lowerTotal, 100.0 * lowerTotal / totals[i]);
+}
+
 int main() {
+    checkStrategies();
     checkLayout();
     checkRandomLayouts();
     checkSchedule();

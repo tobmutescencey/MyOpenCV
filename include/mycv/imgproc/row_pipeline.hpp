@@ -50,6 +50,9 @@ struct OperatorTraits {
     bool supportsStreaming = true;
     bool requiresFullFrame = false;
     bool requiresSecondPass = false;
+
+    std::size_t delayRows() const noexcept { return halo.bottom; }
+    std::size_t historyRows() const noexcept { return halo.top + halo.bottom; }
 };
 OperatorTraits rowOperatorTraits(RowOp op);
 
@@ -119,6 +122,7 @@ class RowPipeline {
                 void *context = nullptr, RowPipelineOptions options = {});
     RowPipeline(const RowPipeline &) = delete;
     RowPipeline &operator=(const RowPipeline &) = delete;
+    static constexpr std::size_t stageBytes() noexcept { return sizeof(Stage); }
     const RowPipelinePlan &plan() const noexcept { return plan_; }
     const RowPipelineStats &stats() const noexcept { return stats_; }
     void pushRow(const uint8_t *row, std::size_t bytes);

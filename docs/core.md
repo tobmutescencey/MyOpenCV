@@ -124,7 +124,7 @@ auto peak = work.peakBytes();
 | `pyrDownGrayMemory({w, h})` | Exact | 非空 U8C3，起点按 int 对齐。灰度行向上对齐后，加上两组各 5 × ⌈w/2⌉ 个 int。输出为 ⌈w/2⌉ × ⌈h/2⌉ 字节 |
 | `planRowPipeline(size, steps).memoryRequirement()` | UpperBound | 包含最坏起始填充，任意字节地址可用。对象存活期间独占工作区，回调借用输出行 |
 | `componentStreamMemory(size, options)` | UpperBound | 含扫描器和局部阈值行缓存。结果经回调交付，输出为 0 B |
-| `componentMemory`、`markerMemory`、`colorMarkerMemory` | UpperBound 或 CapacityBound | 工作区含最坏起始填充。输出按分量数上界与可选 limit 的较小值计算，见[候选容量](streaming.md#候选容量与截断) |
+| `componentMemory` | UpperBound 或 CapacityBound | 工作区含最坏起始填充。输出按分量数上界与可选 limit 的较小值计算，见[候选容量](streaming.md#候选容量与截断) |
 
 Exact 在指定对齐下少一字节即不足。UpperBound 少一字节也可能成功。CapacityBound 要求查询和执行使用相同的结果数量限制。已有的 `componentStreamWorkspaceBytes` 等查询仍可使用。[完整预算示例](optimizations.md#一段可运行的预算验证)展示了如何在调用前检查容量。
 
@@ -173,7 +173,22 @@ MemoryPlan<3> plan({BufferLifetime::scratch(down, 0, 1),
 
 本机 int 占 4 B。三块分别存放需要 7,040 B，复用后为 4,992 B。原始输入和最终输出单独提供。[运行示例与测试](../tests/test_memory_plan.cpp) 用 Scope 按 `plan.alignment()` 分配 `plan.bytes()` 字节，再用 `plan.workspace(i, base, capacity)` 取得固定工作区，或用 `plan.address(i, base, capacity)` 绑定外部图像。零字节条目返回空地址。起始地址须按计划对齐，容量不足抛出 `std::bad_alloc`。
 
-规划器按声明顺序选择最低的可用对齐偏移，耗时 O(N²)，元数据 O(N)，正常规划无需堆分配。声明顺序会影响空隙，布局不保证全局最小。规划器不调度执行，也不检查运行时的访问顺序。调用方须保证底层存储有效、按声明的生命周期使用各块。对象、规划元数据、栈和未显式登记的存储另计。
+规划器默认按声明顺序选择最低的可用对齐偏移，耗时 O(N²)，元数据 O(N)，正常规划无需堆分配。声明顺序会影响空隙，布局不保证全局最小。规划器不调度执行，也不检查运行时的访问顺序。调用方须保证底层存储有效、按声明的生命周期使用各块。对象、规划元数据、栈和未显式登记的存储另计。
+
+通过 `MemoryPlan(blocks, strategy)` 或 `schedule.compile({outputId}, strategy)` 选择 `PlanningStrategy`。默认 `FirstFit`，另有按字节数降序的 `LargestFirst`、按存活时长降序的 `LongestLifetimeFirst`。同优先级沿用声明顺序。`BestOfHeuristics` 比较三种可表示的布局，取占用最小的一个，同大小优先保留先试的布局。只改变放置顺序，编号和执行顺序不变。
+
+`plan.stats()` 按半开区间计算每个开始时刻的存活字节数，最大值为 `lowerBoundBytes`。下界忽略块间对齐和碎片，已计入块大小的内部填充仍保留。`overheadBytes` 为 `plannedBytes` 减下界，`efficiency` 为下界除以规划大小，空布局约定为 1。最优布局也可能达不到 100%。
+
+运行 `./build/tests/test_memory_plan` 可复测以下合成样本。种子 451，200 组六块布局，每组穷举 720 种物理顺序作为参考，穷举仅用于测试。下界合计 8,234 B，效率按下界总和除以规划总和计算。结果仅适用于该样本。
+
+| 策略 | 合计字节 | 效率 |
+|---|---:|---:|
+| FirstFit | 9,228 | 89.23% |
+| LargestFirst | 8,949 | 92.01% |
+| LongestLifetimeFirst | 9,222 | 89.29% |
+| BestOfHeuristics | 8,715 | 94.48% |
+| 穷举最优 | 8,438 | 97.58% |
+
 
 ### 从读写关系推导生命周期
 
@@ -210,7 +225,7 @@ cmake --build build/headless --target sample_buffer_schedule
 ./build/headless/sample_buffer_schedule
 ```
 
-`compile` 生成内存布局，调用方仍须按所登记的顺序同步执行。编号从 0 到 N−1，按编号顺序首次适配。重复写入、先读后写、漏登记或越界编号会被拒绝。未列出的回调读取、异步任务和跨帧引用无法自动推断。需要在计划外继续使用的结果必须显式保留，并在复用 Arena 前消费完毕。
+`compile` 生成内存布局，调用方仍须按所登记的顺序同步执行。编号从 0 到 N−1，默认按编号顺序首次适配。重复写入、先读后写、漏登记或越界编号会被拒绝。未列出的回调读取、异步任务和跨帧引用无法自动推断。需要在计划外继续使用的结果必须显式保留，并在复用 Arena 前消费完毕。
 
 ### 行流水线
 

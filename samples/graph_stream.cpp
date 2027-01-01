@@ -15,8 +15,20 @@ int main() {
     std::printf("%zu segments, full outputs arena %zu B, streaming workspace budget %zu B\n",
                 plan.segments, graph.layout().bytes(), plan.workspaceBytes);
 
+    const auto frame = graph.frameRequirements();
+    const auto rows = graph.streamRequirements();
+    const auto statsLayout = graph.layout().stats();
+    std::printf("frame outputs %zu B, intermediate peak %zu B, scratch peak %zu B, "
+                "lower bound %zu B, efficiency %.2f%%\n",
+                frame.materializedOutputBytes, frame.intermediatePeakBytes, frame.workspaceBytes,
+                statsLayout.lowerBoundBytes, 100 * statsLayout.efficiency);
+    std::printf("history %zu B, current %zu B, waiting %zu B, tables %zu B, padding <= %zu B, "
+                "dispatch depth %zu\n",
+                rows.historyBytes, rows.currentRowBytes, rows.waitingBytes, rows.executionTableBytes,
+                rows.alignmentPaddingBytes, rows.maxDispatchDepth);
+
     alignas(64) static std::array<std::byte, 8192> storage;
-    if (plan.workspaceBytes > storage.size()) return 1;
+    if (!rows.fitsArena(storage.size())) return 1;
     Workspace work(storage.data(), storage.size());
     struct Stats {
         size_t rows = 0, sum = 0;

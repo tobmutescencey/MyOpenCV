@@ -1,5 +1,6 @@
 #include "../core/workspace.hpp"
 #include "detail.hpp"
+#include "filter3.hpp"
 #include "gray.hpp"
 #include "hsv.hpp"
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <limits>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/row_pipeline.hpp>
-#include <type_traits>
 
 namespace mycv {
 OperatorTraits rowOperatorTraits(RowOp op) {
@@ -48,51 +48,13 @@ void accumulateHalo(Halo &total, Halo add) {
     append(total.right, add.right);
 }
 
-template <RowOp Op, bool Binary>
-void filter(const uint8_t *a, const uint8_t *b, const uint8_t *c, int w, uint8_t *dst,
-            uint8_t threshold, bool inverse) {
-    auto vertical = [&](int x) {
-        if constexpr (Op == RowOp::Gaussian3)
-            return a[x] + 2 * b[x] + c[x];
-        else if constexpr (Op == RowOp::Erode3)
-            return std::min({a[x], b[x], c[x]});
-        else
-            return std::max({a[x], b[x], c[x]});
-    };
-    // 先缓存小块纵向结果及左右邻点，再横向写回。跨块保留上一列，
-    // 避免依赖已被覆盖的旧行，横向循环的各列可以独立向量化。
-    using T = std::conditional_t<Op == RowOp::Gaussian3, uint16_t, uint8_t>;
-    constexpr int block = 64;
-    T v[block + 2];
-    v[0] = vertical(w > 1 ? 1 : 0);
-    for (int start = 0; start < w;) {
-        int n = std::min(block, w - start);
-        for (int i = 0; i < n; ++i)
-            v[i + 1] = vertical(start + i);
-        v[n + 1] = start + n < w ? vertical(start + n) : v[n - 1];
-        for (int i = 0; i < n; ++i) {
-            uint8_t value;
-            if constexpr (Op == RowOp::Gaussian3)
-                value = uint8_t((v[i] + 2 * v[i + 1] + v[i + 2] + 8) >> 4);
-            else if constexpr (Op == RowOp::Erode3)
-                value = std::min({v[i], v[i + 1], v[i + 2]});
-            else
-                value = std::max({v[i], v[i + 1], v[i + 2]});
-            if constexpr (Binary) value = ((value > threshold) != inverse) ? 255 : 0;
-            dst[start + i] = value;
-        }
-        v[0] = v[n];
-        start += n;
-    }
-}
-
 template <RowOp Op>
 void runFilter(const uint8_t *a, const uint8_t *b, const uint8_t *c, int w, uint8_t *dst,
                bool binary, uint8_t threshold, bool inverse) {
     if (binary)
-        filter<Op, true>(a, b, c, w, dst, threshold, inverse);
+        detail::filter3Row<Op, true>(a, b, c, w, dst, threshold, inverse);
     else
-        filter<Op, false>(a, b, c, w, dst, 0, false);
+        detail::filter3Row<Op, false>(a, b, c, w, dst, 0, false);
 }
 
 // 输出可覆盖 top。每块向两侧各多读一列，让内核仅在真实图像边界做镜像。

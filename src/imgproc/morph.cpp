@@ -1,4 +1,6 @@
 #include "detail.hpp"
+#include "filter3.hpp"
+#include "fixed_filter.hpp"
 #if defined(MYCV_SIMD) && defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -86,9 +88,6 @@ template <bool Erode> void morphImpl(const Mat &src, Mat &dst, const Mat &kernel
     const int yInnerLo = ay, yInnerHi = H - ay;
     const int xInnerLo = ax, xInnerHi = W - ax;
 
-    std::vector<const uint8_t *> srows(static_cast<std::size_t>(kh));
-    std::vector<const uint8_t *> krows(static_cast<std::size_t>(kh));
-
     // 矩形核（全 1）最常见，特化之后内层是纯 min/max 链，可以被向量化
     bool fullKernel = true;
     for (int ky = 0; ky < kh && fullKernel; ++ky) {
@@ -100,6 +99,21 @@ template <bool Erode> void morphImpl(const Mat &src, Mat &dst, const Mat &kernel
             }
         }
     }
+
+    if (cn == 1 && fullKernel && kw == 3 && kh == 3) {
+        detail::filter3Image<Erode ? RowOp::Erode3 : RowOp::Dilate3>(src, dst);
+        return;
+    }
+
+    if (fullKernel && kw == kh && cn <= 4) {
+        constexpr auto op = Erode ? detail::FixedFilter::Minimum : detail::FixedFilter::Maximum;
+        if (kw == 3) return detail::fixedFilter<op, 1>(src, dst);
+        if (kw == 5) return detail::fixedFilter<op, 2>(src, dst);
+        if (kw == 7) return detail::fixedFilter<op, 3>(src, dst);
+    }
+
+    std::vector<const uint8_t *> srows(static_cast<std::size_t>(kh));
+    std::vector<const uint8_t *> krows(static_cast<std::size_t>(kh));
 
     for (int y = 0; y < H; ++y) {
         uint8_t *d = dst.ptr(y);

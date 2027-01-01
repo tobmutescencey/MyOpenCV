@@ -1,10 +1,10 @@
-# 光流、视频防抖与目标跟踪
+# 光流、视频防抖与模板匹配
 
 [项目首页](../README.md) · [文档索引](guide.md) · [构建与接入](build.md) · [技术路线](roadmap.md)
 
-本页说明底层接口。单目标应用见[高层跟踪](perception.md)，算法对照见[匹配与跟踪实验](matching-tracking.md)。
+本页说明底层接口。算法对照见[匹配与跟踪实验](matching-tracking.md)。
 
-[多尺度 Lucas–Kanade 稀疏光流](#多尺度-lucaskanade-稀疏光流) · [复用光流金字塔](#复用光流金字塔) · [首次跟踪的存储准备](#首次跟踪的存储准备) · [视频防抖](#视频防抖) · [防抖外部存储](#防抖外部存储) · [灰度模板定位](#灰度模板定位) · [归一化相关与金字塔搜索](#归一化相关与金字塔搜索) · [边缘形状匹配](#边缘形状匹配) · [平面目标定位](#平面目标定位) · [单目标连续跟踪](#单目标连续跟踪) · [失锁重捕获与多目标追踪](#失锁重捕获与多目标追踪)
+[多尺度 Lucas–Kanade 稀疏光流](#多尺度-lucaskanade-稀疏光流) · [复用光流金字塔](#复用光流金字塔) · [首次跟踪的存储准备](#首次跟踪的存储准备) · [视频防抖](#视频防抖) · [防抖外部存储](#防抖外部存储) · [灰度模板定位](#灰度模板定位) · [归一化相关与金字塔搜索](#归一化相关与金字塔搜索) · [边缘形状匹配](#边缘形状匹配) · [平面目标定位](#平面目标定位)
 
 ## 多尺度 Lucas–Kanade 稀疏光流
 
@@ -216,70 +216,4 @@ if (model.match(gray, hit)) {
 cmake --build build/match --target sample_planar test_planar
 ctest --test-dir build/match -R test_planar --output-on-failure
 ./build/match/sample_planar
-```
-
-## 单目标连续跟踪
-
-[TargetTracker](../include/mycv/video/target_tracker.hpp) 接收同尺寸 U8C1 帧。首帧使用目标矩形初始化，后续输出中心和旋转后的四角。调用方可以复用输入 Mat。
-
-```cpp
-mycv::TargetTracker tracker;
-if (tracker.initialize(firstGray, targetRect)) {
-    mycv::TargetTrack hit{};
-    for (const auto &gray : followingFrames) {
-        if (!tracker.update(gray, hit)) continue;
-        // hit.center、hit.corners 和 hit.inliers 只在本次成功时有效。
-    }
-}
-```
-
-初始框需覆盖有纹理且运动一致的目标。选点时向内收缩 7 像素，最多保留 100 点。每帧用 15×15 窗口和最多一次降采样执行双向 LK。过滤窗口平均绝对灰度差超过 25 或往返误差超过 1 像素的点，再从初始点到当前点用 RANSAC 拟合平移、旋转和等比缩放，内点阈值为 2 像素。
-
-至少保留 6 个内点且不少于上一成功帧点数的一半。内点在初始框两个方向上的跨度均须达到对应边长的四分之一。角点顺序为初始框的左上、右上、右下、左下像素中心，投影后可能超出画面。中心离开画面时返回 false。
-
-初始化或更新返回 false 时保留最后一次成功的状态。更新失败时输出不变，当前帧不要使用旧框。下一帧可重试，长时间离场或剩余点过少时需要重新定位并调用 initialize。当前版本不补点、不做全图重捕获。
-
-[示例](../samples/tracker.cpp) 自动生成纹理目标往返运动和局部遮挡。普通示例无需 OpenCV，另有[可选算法对照](matching-tracking.md#连续跟踪实验)。
-
-```sh
-cmake --build build/match --target sample_tracker test_target_tracker
-ctest --test-dir build/match -R test_target_tracker --output-on-failure
-./build/match/sample_tracker
-```
-
-## 失锁重捕获与多目标追踪
-
-[MultiTargetTracker](../include/mycv/video/multi_tracker.hpp) 用调用者指定的整数 ID 注册多个目标。首次注册时用矩形初始化 LK 并复制初始外观。图像必须是尺寸一致的 U8C1 帧。每帧先更新已有目标，再注册本帧的新目标。
-
-```cpp
-mycv::MultiTargetTracker manager;
-if (manager.add(7, firstGray, firstBox) && manager.add(42, firstGray, secondBox)) {
-    for (const auto &gray : followingFrames) {
-        for (const auto &obs : manager.update(gray)) {
-            if (!obs.track) continue;
-            // obs.id 保持不变，obs.track->center 和 corners 对应当前帧。
-        }
-    }
-    manager.remove(7);
-}
-```
-
-重复 ID 或初始特征不足时 add 返回 false。update 按 ID 升序为每个目标返回一项。目标离场不会自动删除，使用 remove 结束该 ID 的跟踪。
-
-| 状态 | 位置输出 | 判定 |
-|---|---|---|
-| Tracking | 当前中心和四角 | 双向 LK 和 RANSAC 成功，按四角映射采样的 ZNCC 至少为 0.65 |
-| Lost | 空 | 当前观测未通过验证或与其他目标发生无法消解的冲突 |
-| Reacquired | 当前中心和四角，inliers 为 0 | 重新检测并成功初始化，下一帧恢复 LK |
-
-首次失锁时在最后确认中心附近搜索，窗口约为初始框宽高的三倍。若失败，下一帧开始全图搜索。候选须满足 ZNCC 至少 0.8，且四个子块中至少三个在偏差每轴不超过 1 像素的位置取得至少 0.7 的局部相关分数。
-
-两个候选中心距离小于较小框对角线的 20% 时视为冲突。分数差超过 0.05 才优先确认高分目标，否则双方都不输出位置。当前版本冻结初始外观，重捕获只搜索原始尺度和方向。明显旋转、尺度变化或同一外观的多个实例仍可能导致漏检和身份混淆。每个 ID 独立保存两帧金字塔，内存随目标数增加。
-
-运行[双目标离场示例](../samples/multi_tracker.cpp)与[交叉遮挡测试](matching-tracking.md#失锁与重捕获实验)。
-
-```sh
-cmake --build build/match --target sample_multi_tracker test_multi_tracker
-ctest --test-dir build/match -R test_multi_tracker --output-on-failure
-./build/match/sample_multi_tracker
 ```

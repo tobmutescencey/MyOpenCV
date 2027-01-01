@@ -410,7 +410,47 @@ static void testFilterDepths() {
     }
 }
 
+// 两侧映射重叠、跨像素分块、末尾窄条带和偏心锚点。
+static void testTiledFilters() {
+    using namespace mycv;
+    std::mt19937 rng(404);
+    const auto kx = makeKernel(1, 6, {1, -1, 2, 0, -2, 1});
+    const auto ky = makeKernel(3, 1, {1, 2, 1});
+    for (int cn : {1, 2, 3, 4}) {
+        for (int w : {1, 2, 4, 85, 86, 128, 129, 171, 257, 513}) {
+            Mat src = Mat(11, w + 4, makeType(DEPTH_8U, cn)).roi({1, 1, w, 9});
+            for (int y = 0; y < src.rows; ++y)
+                for (int x = 0; x < w * cn; ++x)
+                    src.ptr(y)[x] = uint8_t(rng());
+            auto input = cvView(src);
+            cv::Mat expected;
+            for (int k : {3, 5, 7}) {
+                const auto rect = getStructuringElement(MORPH_RECT, {k, k});
+                cv::erode(input, expected, cvView(rect));
+                CHECK(maxDiff(erode(src, rect), expected) == 0);
+                cv::dilate(input, expected, cvView(rect));
+                CHECK(maxDiff(dilate(src, rect), expected) == 0);
+                if (w == 1 || k <= 2 * w - 1) {
+                    cv::GaussianBlur(input, expected, {k, k}, 0);
+                    auto inplace = src.clone();
+                    gaussianBlur(inplace, inplace, {k, k});
+                    CHECK(maxDiff(inplace, expected) == 0);
+                }
+            }
+            for (auto border : {BORDER_REFLECT_101, BORDER_REPLICATE}) {
+                for (int anchor : {0, 2, 5}) {
+                    cv::sepFilter2D(input, expected, CV_32F, cvView(kx), cvView(ky),
+                                    {anchor, 0}, 3, border);
+                    CHECK(maxDiff(sepFilter2D(src, DEPTH_32F, kx, ky, {anchor, 0}, 3, border),
+                                  expected) == 0);
+                }
+            }
+        }
+    }
+}
+
 int main() {
+    testTiledFilters();
     testConvolve();
     testBlurSobel();
     testGaussian();

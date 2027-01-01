@@ -77,6 +77,8 @@ cmake --build build --target gray
 
 遇到 `Maximum recursion depth` 时，先检查应用的 `build/CMakeCache.txt`。空路径或指向应用自身的路径可能导致 CMake 重复加载同一个工程。重新配置时显式传入正确的 `-DMYCV_SOURCE_DIR=...`。若应用本身也依赖 CTest，可在函数内设置 `BUILD_TESTING` 为 `OFF` 并调用 `add_subdirectory`，将该设置限定在依赖范围。
 
+作为子目录接入时只注册 `mycv` 库。开发测试和示例需在 MyOpenCV 根目录单独配置，使用 `cmake --build build --target mycv_samples` 构建当前依赖允许的所有示例。
+
 ## 构建选项
 
 通过 `-D选项名=ON` 或 `OFF` 配置。JPEG 由 CMake 自动检测。启用 GUI 时才检测 SDL2。Linux 摄像头采集使用 V4L2，窗口预览需要 SDL2。
@@ -86,7 +88,7 @@ cmake --build build --target gray
 | `BUILD_TESTING` | ON | 构建测试并注册 CTest 项目，关闭后不生成 tests 下的基准目标 |
 | `MYCV_SIMD` | ON | 启用受支持的手写 SIMD 内核。关闭后编译器仍可能自动向量化 |
 | `MYCV_OPENMP` | ON | 检测 OpenMP，用于部分循环的并行处理和向量化 |
-| `MYCV_GUI` | ON | 检测 SDL2 并启用窗口与交互选框。关闭后仍可使用代码标记和跟踪 |
+| `MYCV_GUI` | ON | 检测 SDL2 并启用窗口与交互选框。关闭后可使用无窗口接口 |
 | `MYCV_FFMPEG` | ON | 通过 pkg-config 检测 FFmpeg，启用本地视频文件读写 |
 | `MYCV_BUILD_COMPARE_TESTS` | ON | 找到 OpenCV 时启用结果对照测试 |
 | `MYCV_BUILD_BENCH` | OFF | 构建性能测试程序 `bench`，需要 OpenCV |
@@ -109,7 +111,7 @@ cmake --build build
 (cd build && ctest --output-on-failure)
 ```
 
-- 找不到 OpenCV 时跳过对拍。可用 `-DMYCV_BUILD_COMPARE_TESTS=OFF` 主动关闭。对照基准 `bench` 需要 OpenCV，独立的感知与内存测量可按各自说明构建。
+- 找不到 OpenCV 时跳过对拍。可用 `-DMYCV_BUILD_COMPARE_TESTS=OFF` 主动关闭。对照基准 `bench` 需要 OpenCV，独立的内存测量可按各自说明构建。
 - [行内 SIMD](core.md#标量与-simd-行内核) 与行间并行可分别关闭。OpenMP 可用时，灰度转换、缩放和阈值处理在输出达到 524288 像素时最多用四个线程。可用 `-DMYCV_OPENMP=OFF` 关闭。
 - `test_pipeline` 检查复用、交叠 ROI、转换、边界与滤波深度。`test_regressions` 覆盖单行单列、非法深度和 JPEG 失败路径。
 - `test_mat` 只依赖本库，测 Mat 自身行为

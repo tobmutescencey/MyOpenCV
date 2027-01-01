@@ -5,7 +5,6 @@
 #include <mycv/features2d/planar.hpp>
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
-#include <mycv/perception/rectangle_pose.hpp>
 
 using namespace mycv;
 
@@ -51,15 +50,6 @@ static void verify(const PlanarTemplate &model, const Mat &scene, bool perspecti
     CHECK(result.homography.type == F64C1 && result.homography.rows == 3);
     CHECK(result.inliers >= 8 && result.coverage >= .08);
     CHECK(worst < (perspective ? 4 : 2));
-    if (!perspective) {
-        // 模板四个像素中心跨度为 239×191 mm。f=500 px，深度 500 mm。
-        auto pose = locateRectangle({500, 500, 172.5, 142.5}, result.corners, 239, 191);
-        CHECK(pose);
-        if (pose) {
-            auto t = pose->objectToCamera.translation();
-            CHECK(std::hypot(t[0], t[1], t[2] - 500) < 6);
-        }
-    }
     if (expectOutliers) CHECK(result.inliers < result.matches);
 }
 

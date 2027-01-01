@@ -164,7 +164,6 @@ int main() {
     CHECK_THROWS(scanComponents(mask, ws, nullptr));
     opt.connectivity = 6;
     CHECK_THROWS(analyzeComponents(mask, opt));
-    CHECK(componentWorkspaceBytes(640) == markerWorkspaceBytes(640));
     opt.connectivity = 8;
     opt.mode = static_cast<ComponentMode>(99);
     CHECK_THROWS(componentWorkspaceBytes(640, opt));

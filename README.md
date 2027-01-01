@@ -33,10 +33,15 @@ cmake --build build/headless --target sample_row_pipeline sample_graph_join test
 | 接入相机缓冲区，明确像素所有权 | [外部像素与图像视图](docs/core.md#只读与可写图像视图) |
 | 单独调用算子，预分配输出与临时空间 | [图像处理](docs/imgproc.md) · [查询内存需求](docs/core.md#查询内存需求) |
 | 逐行输入，限制滑动窗口大小 | [行流水线](docs/streaming.md#可组合的逐行预处理) |
+| 查询整帧与多路流的独立预算、工作区组成和调度深度 | [资源报告](docs/graph.md#查询资源与检查预算) |
 | 分支共享上游结果，按行汇合或保留整帧 | [计算图与执行方式](docs/graph.md) |
 | 验证分配次数、数值误差和设备性能 | [性能测试](docs/performance.md) · [平台记录](docs/platform.md) |
 
-算法、跟踪与视觉导航示例见[任务索引](docs/guide.md#选择入口)。开发者可查阅[优化案例](docs/optimizations.md)和[九项阶段性验收目标](docs/roadmap.md#阶段性技术目标)。
+算法、光流与相机几何示例见[任务索引](docs/guide.md#选择入口)。开发者可查阅[优化案例](docs/optimizations.md)和[九项阶段性验收目标](docs/roadmap.md#阶段性技术目标)。
+
+## 应用模块迁移
+
+目标跟踪、标记识别、姿态融合、里程计、手眼标定、工作平面和伺服已迁至同级项目 `MyRobotics`。使用这些接口的程序改为链接 `myrobotics` 并包含 `<myrobotics/myrobotics.hpp>`。原模块头路径和 `mycv` 命名空间保留。通用视觉代码仍链接 `mycv`，无需 MyRobotics。
 
 ## 开发与许可
 

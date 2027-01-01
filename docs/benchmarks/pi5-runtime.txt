@@ -1,0 +1,27 @@
+temp=45.0'C
+throttled=0x0
+step buffers=614400 diff=0 max_error=0 P50=9.7659 P95=9.7847 P99=9.8322 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4806 P95=0.4886 P99=0.5060 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4729 P95=0.4800 P99=0.4953 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7227 P95=0.7420 P99=0.7647 ms
+step buffers=614400 diff=0 max_error=0 P50=9.7657 P95=9.7880 P99=9.8335 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4810 P95=0.4905 P99=0.5059 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4751 P95=0.4823 P99=0.4909 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7228 P95=0.7395 P99=0.7653 ms
+step buffers=614400 diff=0 max_error=0 P50=9.7676 P95=9.7797 P99=9.8032 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4776 P95=0.4848 P99=0.4872 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4740 P95=0.4799 P99=0.4840 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7243 P95=0.7415 P99=0.7549 ms
+step buffers=614400 diff=0 max_error=0 new/frame=11.00 extra_live_peak=15400
+frame buffers=311783 diff=0 max_error=0 new/frame=0.00 extra_live_peak=0
+stream buffers=311783 diff=0 max_error=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=614400 diff=0 max_error=0 new/frame=26.00 extra_live_peak=5710
+workspace graph 4576/4583 components 25849/25876 (peak/budget B)
+1000 moving rectangles, exact centroids, execution new calls 0
+pool 49152 B, execution stack 81920 B, touched stack region ~9792 B
+temp=50.5'C
+throttled=0x0
+workspace graph 4576/4583 components 25849/25876 (peak/budget B)
+3600 frames, 120.277 s, nominal 30.000 measured 29.931 FPS, gaps >1.5 periods 0, processing new calls 0, components 84754
+interval ms P50 32.029 P95 36.021 P99 36.034 max 36.517
+processing ms P50 1.059 P95 1.079 P99 1.117 max 1.169

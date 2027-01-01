@@ -1,0 +1,97 @@
+Before (previous 3x3 grayscale fast path)
+gray buffers=307200 P50=0.1894 P95=0.1894 P99=0.1953 ms
+erode5-gray buffers=307200 P50=8.1454 P95=8.1774 P99=8.2041 ms
+dilate7-gray buffers=307200 P50=16.7736 P95=16.7915 P99=16.8291 ms
+erode3-bgr buffers=921600 P50=11.3103 P95=11.3132 P99=11.3185 ms
+dilate5-bgr buffers=921600 P50=28.5303 P95=28.5816 P99=28.6147 ms
+erode7-bgr buffers=921600 P50=41.7280 P95=42.3360 P99=42.3386 ms
+gaussian3-bgr buffers=921600 P50=1.5333 P95=1.5373 P99=1.6098 ms
+gaussian5-bgr buffers=921600 P50=2.4403 P95=2.4472 P99=2.4575 ms
+gaussian7-bgr buffers=921600 P50=3.4075 P95=3.4165 P99=3.4577 ms
+gaussian9-bgr buffers=921600 P50=4.3298 P95=4.3328 P99=4.3397 ms
+sep7-bgr buffers=3686400 P50=7.3171 P95=7.3358 P99=7.3442 ms
+gray buffers=307200 new/frame=0.00 extra_live_peak=0
+erode5-gray buffers=307200 new/frame=2.00 extra_live_peak=80
+dilate7-gray buffers=307200 new/frame=2.00 extra_live_peak=112
+erode3-bgr buffers=921600 new/frame=2.00 extra_live_peak=48
+dilate5-bgr buffers=921600 new/frame=2.00 extra_live_peak=80
+erode7-bgr buffers=921600 new/frame=2.00 extra_live_peak=112
+gaussian3-bgr buffers=921600 new/frame=7.00 extra_live_peak=35880
+gaussian5-bgr buffers=921600 new/frame=7.00 extra_live_peak=51272
+gaussian7-bgr buffers=921600 new/frame=7.00 extra_live_peak=66664
+gaussian9-bgr buffers=921600 new/frame=7.00 extra_live_peak=82056
+sep7-bgr buffers=3686400 new/frame=5.00 extra_live_peak=128104
+gray buffers=307200 P50=0.1895 P95=0.1896 P99=0.1925 ms
+erode5-gray buffers=307200 P50=8.1576 P95=8.2100 P99=8.2324 ms
+dilate7-gray buffers=307200 P50=16.7736 P95=16.7804 P99=16.7931 ms
+erode3-bgr buffers=921600 P50=11.3091 P95=11.3112 P99=11.3521 ms
+dilate5-bgr buffers=921600 P50=28.5298 P95=28.5465 P99=28.5722 ms
+erode7-bgr buffers=921600 P50=41.7274 P95=42.3320 P99=42.3677 ms
+gaussian3-bgr buffers=921600 P50=1.5327 P95=1.5364 P99=1.5396 ms
+gaussian5-bgr buffers=921600 P50=2.4420 P95=2.4467 P99=2.4474 ms
+gaussian7-bgr buffers=921600 P50=3.4085 P95=3.6022 P99=3.7745 ms
+gaussian9-bgr buffers=921600 P50=4.3466 P95=4.6594 P99=4.7506 ms
+sep7-bgr buffers=3686400 P50=7.3143 P95=7.3355 P99=7.3385 ms
+gray buffers=307200 P50=0.1895 P95=0.1896 P99=0.2369 ms
+erode5-gray buffers=307200 P50=8.1462 P95=8.2096 P99=8.2209 ms
+dilate7-gray buffers=307200 P50=16.7738 P95=16.7916 P99=16.8185 ms
+erode3-bgr buffers=921600 P50=11.3096 P95=11.3189 P99=11.3564 ms
+dilate5-bgr buffers=921600 P50=28.5299 P95=28.5463 P99=28.5689 ms
+erode7-bgr buffers=921600 P50=41.7156 P95=42.3294 P99=42.3514 ms
+gaussian3-bgr buffers=921600 P50=1.5314 P95=1.5349 P99=1.5354 ms
+gaussian5-bgr buffers=921600 P50=2.4402 P95=2.4449 P99=2.4494 ms
+gaussian7-bgr buffers=921600 P50=3.4127 P95=3.4147 P99=3.4170 ms
+gaussian9-bgr buffers=921600 P50=4.3266 P95=4.3308 P99=4.3313 ms
+sep7-bgr buffers=3686400 P50=7.2994 P95=7.3147 P99=7.3426 ms
+
+After
+throttled=0x0
+gray buffers=307200 P50=0.1579 P95=0.1580 P99=0.2020 ms
+erode5-gray buffers=307200 P50=0.1426 P95=0.1427 P99=0.1462 ms
+dilate7-gray buffers=307200 P50=0.2037 P95=0.2042 P99=0.2082 ms
+erode3-bgr buffers=921600 P50=0.2895 P95=0.2943 P99=0.3031 ms
+dilate5-bgr buffers=921600 P50=0.4480 P95=0.4521 P99=0.4541 ms
+erode7-bgr buffers=921600 P50=0.5761 P95=0.5807 P99=0.5825 ms
+gaussian3-bgr buffers=921600 P50=0.4268 P95=0.4320 P99=0.4769 ms
+gaussian5-bgr buffers=921600 P50=0.6554 P95=0.6584 P99=0.6606 ms
+gaussian7-bgr buffers=921600 P50=1.3441 P95=1.3471 P99=1.3481 ms
+gaussian9-bgr buffers=921600 P50=4.4020 P95=4.4096 P99=4.4140 ms
+sep7-bgr buffers=3686400 P50=7.2447 P95=7.2785 P99=7.3037 ms
+gray buffers=307200 P50=0.1583 P95=0.1586 P99=0.1900 ms
+erode5-gray buffers=307200 P50=0.1429 P95=0.1432 P99=0.1480 ms
+dilate7-gray buffers=307200 P50=0.2035 P95=0.2039 P99=0.2206 ms
+erode3-bgr buffers=921600 P50=0.2892 P95=0.2899 P99=0.2939 ms
+dilate5-bgr buffers=921600 P50=0.4485 P95=0.4522 P99=0.4672 ms
+erode7-bgr buffers=921600 P50=0.5747 P95=0.5780 P99=0.5794 ms
+gaussian3-bgr buffers=921600 P50=0.4280 P95=0.4308 P99=0.4338 ms
+gaussian5-bgr buffers=921600 P50=0.6561 P95=0.6600 P99=0.6637 ms
+gaussian7-bgr buffers=921600 P50=1.3332 P95=1.3356 P99=1.3388 ms
+gaussian9-bgr buffers=921600 P50=4.4060 P95=4.4189 P99=4.4543 ms
+sep7-bgr buffers=3686400 P50=7.3190 P95=7.3415 P99=7.3433 ms
+gray buffers=307200 P50=0.1580 P95=0.1584 P99=0.1613 ms
+erode5-gray buffers=307200 P50=0.1425 P95=0.1427 P99=0.1716 ms
+dilate7-gray buffers=307200 P50=0.2040 P95=0.2044 P99=0.2081 ms
+erode3-bgr buffers=921600 P50=0.2909 P95=0.2958 P99=0.2985 ms
+dilate5-bgr buffers=921600 P50=0.4490 P95=0.4557 P99=0.4578 ms
+erode7-bgr buffers=921600 P50=0.5776 P95=0.5819 P99=0.5826 ms
+gaussian3-bgr buffers=921600 P50=0.4280 P95=0.4330 P99=0.4355 ms
+gaussian5-bgr buffers=921600 P50=0.6558 P95=0.6608 P99=0.6626 ms
+gaussian7-bgr buffers=921600 P50=1.3436 P95=1.3483 P99=1.3494 ms
+gaussian9-bgr buffers=921600 P50=4.4162 P95=4.4280 P99=4.4486 ms
+sep7-bgr buffers=3686400 P50=7.2696 P95=7.3162 P99=7.4139 ms
+gray buffers=307200 new/frame=0.00 extra_live_peak=0
+erode5-gray buffers=307200 new/frame=0.00 extra_live_peak=0
+dilate7-gray buffers=307200 new/frame=0.00 extra_live_peak=0
+erode3-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+dilate5-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+erode7-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+gaussian3-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+gaussian5-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+gaussian7-bgr buffers=921600 new/frame=0.00 extra_live_peak=0
+gaussian9-bgr buffers=921600 new/frame=6.00 extra_live_peak=17544
+sep7-bgr buffers=3686400 new/frame=4.00 extra_live_peak=27080
+step buffers=614400 diff=0 max_error=0 P50=0.4257 P95=0.4362 P99=0.4415 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4458 P95=0.4570 P99=0.4642 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4431 P95=0.4550 P99=0.4610 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7193 P95=0.7375 P99=0.7464 ms
+throttled=0x0

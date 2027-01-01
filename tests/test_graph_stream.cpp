@@ -160,6 +160,52 @@ void checkJoins() {
                                                 Step::subtract(0, 1)}, {2}));
 }
 
+void checkFaults() {
+    constexpr Size size{17, 4};
+    const ImageGraphPlan graph(size, std::array{Step::gray(), Step::gaussian3(0),
+                                               Step::subtract(0, 1)}, {2});
+    const auto bytes = graph.streamRequirements().arenaBytes;
+    std::vector<uint8_t> storage(bytes + 1);
+    auto input = makeRandomBGR(size.height, size.width, 2026);
+    struct Context {
+        ImageGraphStream<3> *stream = nullptr;
+        int rows = 0;
+        bool inject = true;
+    } ctx;
+    auto visitor = [](size_t, int y, const uint8_t *, size_t, void *context) {
+        auto &state = *static_cast<Context *>(context);
+        if (state.inject) {
+            CHECK_THROWS(state.stream->reset());
+            uint8_t inputRow[51]{};
+            CHECK_THROWS(state.stream->pushRow(inputRow, sizeof inputRow));
+            CHECK_THROWS(state.stream->finish());
+            throw std::logic_error("callback injection");
+        }
+        CHECK(state.rows++ == y);
+    };
+    Workspace work(storage.data() + 1, bytes);
+    {
+        auto stream = graph.makeGraphStream(work, visitor, &ctx);
+        ctx.stream = &stream;
+        CHECK(throwsAs<std::logic_error>([&] { stream.pushRows(ConstImageView(input)); }));
+        CHECK_THROWS(stream.pushRows(ConstImageView(input)));
+        stream.reset();
+        ctx.inject = false;
+        stream.pushRows(ConstImageView(input));
+        stream.finish();
+        CHECK(ctx.rows == size.height);
+    }
+    CHECK(work.usedBytes() == 0 && work.peakBytes() <= bytes);
+    // 同一首地址下，逐字节截断实际用量，在不同分配阶段触发构造失败。
+    for (size_t capacity = 0; capacity < work.peakBytes(); ++capacity) {
+        Workspace small(storage.data() + 1, capacity);
+        CHECK(throwsAs<std::bad_alloc>([&] { graph.makeGraphStream(small, visitor, &ctx); }));
+        CHECK(small.usedBytes() == 0 && small.peakBytes() <= capacity);
+        Workspace::Scope recovered(small);
+        if (capacity) CHECK(recovered.allocate(capacity, 1) == storage.data() + 1);
+    }
+}
+
 void checkRecovery() {
     constexpr Size size{11, 1};
     const ImageGraphPlan graph(size, steps, {Bright});
@@ -185,6 +231,7 @@ void checkRecovery() {
 } // namespace
 
 int main() {
+    checkFaults();
     for (auto backend : {RowBackend::Scalar, RowBackend::Auto})
         for (auto size : {Size{1, 1}, Size{13, 2}, Size{65, 17}, Size{640, 480}})
             checkBranches(size, backend);

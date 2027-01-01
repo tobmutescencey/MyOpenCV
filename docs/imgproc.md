@@ -17,12 +17,13 @@ void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
 }
 ```
 
-跨帧保留 `gray` 和 `gx`。尺寸与类型一致时，`create` 保留数据、步长及共享关系。输出为 ROI 时写回父图。需要边读边写的邻域算子在输入输出交叠时先复制输入，同一父图中的不相交视图可跳过快照，临时工作区仍会分配。双输出 `spatialGradient` 要求两个不同的输出对象。若两个输出 ROI 交叠，函数为 `dy` 另行分配。
+跨帧保留 `gray` 和 `gx`。尺寸与类型一致时，`create` 保留数据、步长及共享关系。输出为 ROI 时写回父图。需要边读边写的邻域算子在输入输出交叠时先复制输入，同一父图中的不相交视图可跳过快照，临时工作区依算子而定。双输出 `spatialGradient` 要求两个不同的输出对象。若两个输出 ROI 交叠，函数为 `dy` 另行分配。
 
 - `src.convertTo(dst, DEPTH_32F, 1.0 / 255)` 保留通道数，支持七种内置深度。整数输出经 `saturate_cast` 舍入和饱和。
 - `filter2D` 和 `sepFilter2D` 接受 8U 图像、F32C1 核。分离核可以用行或列向量。输出深度支持 8U、16S、32F、64F，传 -1 保持输入深度。
 - `sobel`、`scharr`、`laplacian` 和 `convolve2D` 在旧参数后追加输出深度与边界模式，默认保持 8U。边界按 ROI 自身计算，支持 `BORDER_REFLECT_101` 和 `BORDER_REPLICATE`。
-- 均值、高斯和分离滤波按核高度缓存水平结果。Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
+- 通用 `sepFilter2D` 与通用高斯路径沿宽度切成整像素条带，复用一个核高度的行环。每行最多存 512 个标量或一个超宽像素，边界表仅覆盖左右边缘。最旧的行原地累加纵向结果。核系数、输出和可能的输入快照另计。[树莓派实测](benchmarks/pi5-filters.md)给出了耗时及额外分配峰值。
+- Canny 保留两行梯度、三行幅值，连通标记仍覆盖整图。
 
 ## imgproc — cvtColor
 
@@ -224,7 +225,9 @@ Mat sobel(const Mat &src, int dx, int dy, int ksize = 3, int ddepth = -1,
 Mat gaussianBlur(const Mat &src, Size ksize, double sigmaX = 0, double sigmaY = 0);
 ```
 
-可分离两趟 + 2^8 定点，和 `cv::GaussianBlur` **逐字节一致**。
+1 至 4 通道 U8、3×3 / 5×5 / 7×7 方核、两个 sigma 均不大于 0 且边界为 `BORDER_REFLECT_101` 时，使用固定权重的分块实现。单通道 3×3 与流式执行共用[行内核](../src/imgproc/filter3.hpp)，其余采用[多通道分块内核](../src/imgproc/fixed_filter.hpp)。两维计算完成后统一舍入。预分配不重叠输出时无需动态分配核或中间图。
+
+其他参数使用可分离两趟和 8 位小数定点核。
 
 - 核压成整数（和恒为 256）：水平趟整数累加不舍入（最大 `255*256`），垂直趟后 `(acc + 2^15) >> 16`。`CV_DESCALE` 是 round half up，不是银行家舍入，写成截断会全图偏暗 1
 - **定点化不是 `round(k*256)`**，是误差扩散：左半边逐项 `cvRound(k[i]*256 + err)`、误差带到下一项，中心项用 `256 - 2*sum` 补齐。直接 round 在 5×5/7×7/11×11 上差 1~2
@@ -273,7 +276,8 @@ Mat dilate(const Mat &src, const Mat &kernel);
 
 邻域取最小 / 最大，结果一定是邻域里已经存在的像素值。
 
-- **边界策略**：越界像素直接跳过（`if (sy < 0 || sy >= rows) continue;`），不反射也不填充。等价于 erode 外面填 255、dilate 填 0。沿用 `reflect101` 会让轮廓整体缩一圈
+- 边界按忽略越界点计算，等价于腐蚀在外侧填 255、膨胀填 0。1 至 4 通道 U8 图像和全非零 3×3、5×5、7×7 核使用分块实现。复制或镜像只会重复已有的有效邻点，极值不变。稀疏核仍逐点检查掩码和边界。
+- 复用已分配且不重叠的输出可省去分配，原地和重叠 ROI 仍需输入快照。[树莓派分步实测](benchmarks/pi5-runtime.md#普通分步优化复测)给出了各算子的耗时和分配次数。
 - `erode` 初值 255，`dilate` 初值 0（8 位里的 ±∞）。
 - 核里是 0 的位置要跳过，否则十字核退化成矩形核
 - `getStructuringElement` 的 `create(ksize.height, ksize.width, U8C1)`：先行后列。

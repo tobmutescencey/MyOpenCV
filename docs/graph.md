@@ -11,6 +11,31 @@
 | 同时读取多个分支或中间节点 | `makeGraphStream` | [四路输出](#多消费者逐行调度) |
 | 两条同尺寸灰度分支按行相减 | `makeGraphStream` | [双输入行同步](#双输入行同步) |
 
+## 查询资源与检查预算
+
+构造函数第 4 个参数仅限制 `run` 使用的整帧 Arena。只运行多路流时省略该参数，构造后独立查询。第 5 个参数可传 `PlanningStrategy::BestOfHeuristics` 优化整帧布局，详见[静态内存规划](core.md#静态内存规划)。
+
+```cpp
+const auto frame = graph.frameRequirements();
+const bool frameFits = frame.fitsArena(128 * 1024);
+const bool streamFits = graph.canStreamGraph() &&
+                        graph.streamRequirements().fitsArena(128 * 1024);
+```
+
+- `fitsArena` 只比较容量，整帧首地址还需满足 `alignment`。整帧 `arenaBytes` 已包含保留的输出、临时图和工作区，各类峰值可能出现在不同步骤。用 `graph.layout().stats()` 查询规划效率。
+- `streamRequirements(options)` 对应 `makeGraphStream`。工作区上界含历史行、当前行、汇合等待槽、执行表和最坏对齐填充。固定工作区小于上界时可能因实际填充较少而成功。回调保留输出的存储另计。
+- `inputBytes` 按有效像素计整帧或一行。`planObjectBytes`、`executorObjectBytes` 单列计划和独立执行器大小。`run` 没有独立执行器对象。多路流的 `maxDispatchDepth` 按融合后的最长路径统计段与汇合节点数，首段算一级。部署前还须测量栈、输入填充、设备缓冲、Workspace 对象与其他运行时开销。
+
+[五段示例](../samples/graph_stream.cpp)在 x86-64 Release 的工作区预算为历史行 3,840 B、当前行 3,200 B、等待槽 0 B、执行表 144 B 和对齐填充上界 35 B，合计 7,219 B，调度深度为 3。
+
+### 回归验证
+
+```bash
+ctest --test-dir build -R '^test_(memory_plan|workspace|graph_random|image_graph|graph_stream)$' --output-on-failure
+```
+
+[随机图测试](../tests/test_graph_random.cpp)逐个使用种子 0 至 9,999，生成十节点同尺寸图、两个保留输出和带步长的 BGR 输入。以分步调用为参考，检查整帧与多路流的像素、回调行序、工作区边界及执行期间可替换的 C++ 全局分配调用。该计数不覆盖直接 C 分配。降采样与方框滤波另由整帧用例验证。流式专项测试在同一首地址逐字节缩减实际容量，并验证回调异常、拒绝重入和重置恢复。
+
 ## 固定节点计算图
 
 [ImageGraphPlan](../include/mycv/graph/image_graph.hpp) 在构造时完成形状检查、消费者计数、融合判断和缓冲区布局。支持一个 BGR 输入、多个灰度输出，可将符合条件的连续步骤编译为逐行流水线。节点数在编译期确定，尺寸与预算在构造时指定。以下示例同时保留平滑前后的二值掩膜。
@@ -30,7 +55,7 @@ const ImageGraphPlan graph(Size{128, 72}, steps, {2, 3}, sizeof arena);
 - `gray()` 和 `pyrDownGray()` 直接读取外部 U8C3 输入。`blur(i, kernel)` 为方框滤波，`binary(i, t)` 为严格大于阈值时输出 255 的二值化。另有 `gaussian3(i)`、`erode3(i)` 和 `dilate3(i)`，分别对应 3×3 高斯和矩形核腐蚀、膨胀。非输入节点只能引用编号更小的节点，输出均为 U8C1。
 - `gray()` 只供一个二值化节点读取且没有被列入输出时，复用灰度阈值行内核。此时 `graph.fused(i)` 对被消除的灰度节点返回 true，该节点不再占用整帧存储。要求保留灰度图或增加第二个消费者都会阻止这条融合规则。
 - `graph.layout()` 的前 N 项为图像，后 N 项为工作区。构造时可省略预算上限，先查询 `bytes()` 和 `alignment()`。构造时给定预算不足或运行时容量不足会抛出 `std::bad_alloc`。运行时还会检查输入规格、首地址对齐和输入跨度与计划存储是否分离。
-- `run` 返回按节点编号排列的 Mat 数组，未请求的项为空。输出借用 Arena，下一次复用前须消费完毕。长期保留需要独立复制。计划不包含外部输入、对象、线程栈或运行时开销。只执行声明顺序，不自动重排行与图块，也不删除未被使用的分支。
+- `run` 返回按节点编号排列的 Mat 数组，未请求的项为空。输出借用 Arena，下一次复用前须消费完毕。长期保留需要独立复制。计划不包含外部输入、对象、线程栈或运行时开销。按输出反向标记依赖，保留节点按声明顺序执行。可用 `graph.pruned(i)` 查询被裁剪的节点。这些节点仍校验引用和形状，不再参与消费者计数、分配和执行。
 
 [可运行示例](../samples/image_graph.cpp)在桌面 Release 上使用 6,912 B，按 4 B 对齐。第 2 步同时存活的原灰度、平滑图和第一张掩膜各占 2,304 B。本例先为图像分配偏移，再把工作区放到可复用的位置，达到这三张图的同时存活下界。[手填读写关系的示例](core.md#从读写关系推导生命周期)优先安排工作区，同一计算需要 7,296 B。差异来自首次适配的条目顺序，其他图的布局未必达到下界。
 
@@ -78,7 +103,7 @@ BGR → Gray → Smooth ┬─→ Binary(110) ┬─→ Erode3
 3. 调用 `pushRow` 或 `pushRows`。上游先交付本节点输出，再依次把该行送入直接消费者。所有同步读取完成后才复用上游行。下游可以保存自己的历史行。回调不得保留行指针或重入执行器。
 4. 输入到齐后调用 `finish()`。各段按拓扑顺序排空，确保下游能收到上游的最后几行。每个输出独立从行号 0 递增，不保证不同分支的同一行同时交付。下一帧或回调异常后先调用 `reset()`。
 
-640×480 的桌面 Release 实测中，五段的工作区上界为 7,219 B，实际峰值为 7,184 B。Smooth 和亮区掩膜延迟 1 行，两条形态学分支延迟 2 行，每路输出 480 行。示例预留 8,192 B 工作区，图对象 1,296 B、执行器对象 1,912 B、输入行 1,920 B 另计。同步调用栈随分支深度增长。若改用 `run` 保留四张完整输出，同图布局需 1,537,951 B。两种模式的输出存储要求不同。
+640×480 的桌面 Release 实测中，五段的工作区上界为 7,219 B，实际峰值为 7,184 B。Smooth 和亮区掩膜延迟 1 行，两条形态学分支延迟 2 行，每路输出 480 行。示例预留 8,192 B 工作区，图对象 1,304 B、执行器对象 1,912 B、输入行 1,920 B 另计。同步调用栈随分支深度增长。若改用 `run` 保留四张完整输出，同图布局需 1,537,951 B。两种模式的输出存储要求不同。
 
 ```bash
 cmake --build build/headless --target sample_graph_stream test_graph_stream -j4

@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [文档索引](guide.md) · [构建与接入](build.md) · [技术路线](roadmap.md)
 
-标定后可[保存相机参数](planar-motion.md#标定文件)，或结合外参将像素映射到[工作平面](spatial.md)。
+标定后可用 [io/calibration.hpp](../include/mycv/io/calibration.hpp) 保存内参与棋盘外参，参见[读写测试](../tests/test_calibration_io.cpp)。
 
 [棋盘格相机标定](#棋盘格相机标定) · [相机模型与位姿估计](#相机模型与位姿估计) · [鲁棒位姿估计与三维坐标轴](#鲁棒位姿估计与三维坐标轴)
 

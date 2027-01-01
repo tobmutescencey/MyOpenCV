@@ -1,0 +1,40 @@
+Before: individual operators
+gray buffers=307200 P50=0.1899 P95=0.1906 P99=0.1923 ms
+gaussian3 buffers=307200 P50=0.5293 P95=0.5316 P99=0.5328 ms
+binary buffers=307200 P50=0.0251 P95=0.0255 P99=0.0258 ms
+erode3 buffers=307200 P50=4.5029 P95=4.5054 P99=4.5426 ms
+dilate3 buffers=307200 P50=4.5055 P95=4.5076 P99=4.5093 ms
+gray buffers=307200 new/frame=0.00 extra_live_peak=0
+gaussian3 buffers=307200 new/frame=7.00 extra_live_peak=15400
+binary buffers=307200 new/frame=0.00 extra_live_peak=0
+erode3 buffers=307200 new/frame=2.00 extra_live_peak=48
+dilate3 buffers=307200 new/frame=2.00 extra_live_peak=48
+After: individual operators, three timed runs and allocation counts
+throttled=0x0
+gray buffers=307200 P50=0.1894 P95=0.1898 P99=0.1928 ms
+gaussian3 buffers=307200 P50=0.1127 P95=0.1130 P99=0.1154 ms
+binary buffers=307200 P50=0.0251 P95=0.0251 P99=0.0273 ms
+erode3 buffers=307200 P50=0.0632 P95=0.0633 P99=0.0634 ms
+dilate3 buffers=307200 P50=0.0634 P95=0.0636 P99=0.0661 ms
+gray buffers=307200 new/frame=0.00 extra_live_peak=0
+gaussian3 buffers=307200 new/frame=0.00 extra_live_peak=0
+binary buffers=307200 new/frame=0.00 extra_live_peak=0
+erode3 buffers=307200 new/frame=0.00 extra_live_peak=0
+dilate3 buffers=307200 new/frame=0.00 extra_live_peak=0
+step buffers=614400 diff=0 max_error=0 P50=0.4578 P95=0.4674 P99=0.4721 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4714 P95=0.4823 P99=0.4890 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4693 P95=0.4802 P99=0.4862 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7190 P95=0.7385 P99=0.7473 ms
+step buffers=614400 diff=0 max_error=0 P50=0.4578 P95=0.4678 P99=0.4719 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4695 P95=0.4811 P99=0.4877 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4716 P95=0.4825 P99=0.4880 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7243 P95=0.7406 P99=0.7525 ms
+step buffers=614400 diff=0 max_error=0 P50=0.4585 P95=0.4690 P99=0.4739 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.4716 P95=0.4840 P99=0.4904 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.4727 P95=0.4864 P99=0.4908 ms
+opencv buffers=614400 diff=0 max_error=0 P50=0.7273 P95=0.7459 P99=0.7565 ms
+step buffers=614400 diff=0 max_error=0 new/frame=0.00 extra_live_peak=0
+frame buffers=311783 diff=0 max_error=0 new/frame=0.00 extra_live_peak=0
+stream buffers=311783 diff=0 max_error=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=614400 diff=0 max_error=0 new/frame=26.00 extra_live_peak=5710
+throttled=0x0

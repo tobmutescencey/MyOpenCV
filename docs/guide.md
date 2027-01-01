@@ -19,14 +19,9 @@
 | 用最少代码处理第一张图 | [独立应用示例](build.md#处理第一张图像) → [输出复用](imgproc.md#输出复用与滤波深度) | [输入样图](../data/test_color.ppm) |
 | 在有限内存中处理视频帧 | [借用外部像素](core.md#借用外部像素) → [固定临时内存预算](core.md#固定临时内存预算) | [工作区测试](../tests/test_workspace.cpp) |
 | 从采集端逐行处理图像 | [颜色筛选](imgproc.md#hsv-转换与颜色筛选) → [行流水线](streaming.md) | [sample_row_pipeline](../samples/row_pipeline.cpp) |
-| 用连续匹配点估计相机轨迹 | [特征匹配](features.md) → [双视图几何](geometry.md) → [固定地图里程计](geometry.md#单目视觉里程计) | [test_odometry](../tests/test_odometry.cpp) |
-| 估计相机姿态并对齐 IMU 时间 | [视觉与惯性姿态融合](attitude.md) → [联合标定](attitude.md#相机与-imu-联合标定) | [sample_attitude](../samples/attitude.cpp) |
-| 把像素位置换成平面距离和速度 | [相机标定](camera.md) → [工作平面](spatial.md) → [运动估计](planar-motion.md) | [sample_planar_motion](../samples/planar_motion.cpp) |
-| 识别并跟踪一个目标 | [目标标记与跟踪](perception.md) → [匹配与跟踪实验](matching-tracking.md) | [sample_texture_replay](../samples/texture_replay.cpp) |
-| 评估视觉跟随闭环 | [坐标系与长度单位](spatial.md#坐标系与长度单位) → [伺服仿真](servo.md) | [sample_servo](../samples/servo.cpp) |
 | 评估内存或定位耗时 | [架构](architecture.md) → [资源预算](performance.md) → [性能报告](benchmarks/README.md) | [基准命令](build.md#编译与测试) |
 
-下文命令默认在仓库根目录运行。示例按需构建。完成仓库配置后，运行 `cmake --build build --target sample_planar_motion`，将目标名替换为上表对应项。测试可执行文件位于构建目录的 `tests/` 下。
+下文命令默认在仓库根目录运行。示例按需构建。完成仓库配置后，运行 `cmake --build build --target sample_graph_join`，将目标名替换为上表对应项。测试可执行文件位于构建目录的 `tests/` 下。
 
 ## 专题目录
 
@@ -46,23 +41,19 @@
 
 <a id="轮廓筛选与形状描述"></a>[轮廓筛选与形状描述](imgproc.md#轮廓筛选与形状描述) · <a id="直线与椭圆拟合"></a>[直线与椭圆拟合](imgproc.md#直线与椭圆拟合) · <a id="imgproc--edgecanny"></a>[imgproc — edge：canny](imgproc.md#imgproc--edgecanny) · <a id="如何连接弱边"></a>[如何连接弱边](imgproc.md#如何连接弱边)
 
-### [流式处理与标记检测](streaming.md)
+### [流式处理与连通域](streaming.md)
 
-<a id="流式连通域分析"></a>[流式连通域分析](streaming.md#流式连通域分析) · <a id="可组合的逐行预处理"></a>[可组合的逐行预处理](streaming.md#可组合的逐行预处理) · <a id="执行计划与内存预算"></a>[执行计划与内存预算](streaming.md#执行计划与内存预算) · <a id="后端选择与自定义行算子"></a>[后端选择与自定义行算子](streaming.md#后端选择与自定义行算子) · <a id="逐行输入与帧尾处理"></a>[逐行输入与帧尾处理](streaming.md#逐行输入与帧尾处理) · <a id="逐行几何标记检测"></a>[逐行几何标记检测](streaming.md#逐行几何标记检测) · <a id="颜色与几何联合筛选"></a>[颜色与几何联合筛选](streaming.md#颜色与几何联合筛选) · <a id="颜色标记连续跟踪"></a>[颜色标记连续跟踪](streaming.md#颜色标记连续跟踪) · <a id="标记视频回放与逐帧评分"></a>[标记视频回放与逐帧评分](streaming.md#标记视频回放与逐帧评分) · <a id="标记质量与遮挡实验"></a>[标记质量与遮挡实验](streaming.md#标记质量与遮挡实验)
+<a id="流式连通域分析"></a>[流式连通域分析](streaming.md#流式连通域分析) · <a id="可组合的逐行预处理"></a>[可组合的逐行预处理](streaming.md#可组合的逐行预处理) · <a id="执行计划与内存预算"></a>[执行计划与内存预算](streaming.md#执行计划与内存预算) · <a id="后端选择与自定义行算子"></a>[后端选择与自定义行算子](streaming.md#后端选择与自定义行算子) · <a id="逐行输入与帧尾处理"></a>[逐行输入与帧尾处理](streaming.md#逐行输入与帧尾处理)
 
 ### [相机标定与位姿估计](camera.md)
 
 <a id="棋盘格相机标定"></a>[棋盘格相机标定](camera.md#棋盘格相机标定) · <a id="相机模型与位姿估计"></a>[相机模型与位姿估计](camera.md#相机模型与位姿估计) · <a id="三维刚体变换"></a>[三维刚体变换](camera.md#三维刚体变换) · <a id="让特征点与矫正图像对齐"></a>[让特征点与矫正图像对齐](camera.md#让特征点与矫正图像对齐) · <a id="鲁棒位姿估计与三维坐标轴"></a>[鲁棒位姿估计与三维坐标轴](camera.md#鲁棒位姿估计与三维坐标轴)
 
-### [双视图几何与视觉里程计](geometry.md)
+### [双视图几何与光束法平差](geometry.md)
 
 <a id="双视图对极几何"></a>[双视图对极几何](geometry.md#双视图对极几何) · <a id="从匹配点估计-f-和-e"></a>[从匹配点估计 F 和 E](geometry.md#从匹配点估计-f-和-e) · <a id="从本质矩阵得到相对位姿候选"></a>[从本质矩阵得到相对位姿候选](geometry.md#从本质矩阵得到相对位姿候选) · <a id="自动选择位姿与三角测量"></a>[自动选择位姿与三角测量](geometry.md#自动选择位姿与三角测量) · <a id="双目块匹配"></a>[双目块匹配](geometry.md#双目块匹配)
 
-<a id="单目视觉里程计"></a>[单目视觉里程计](geometry.md#单目视觉里程计) · <a id="光束法平差"></a>[光束法平差](geometry.md#光束法平差)
-
-### [视觉与惯性姿态融合](attitude.md)
-
-<a id="相机与陀螺仪姿态融合"></a>[相机与陀螺仪姿态融合](attitude.md#相机与陀螺仪姿态融合) · <a id="合成姿态回放"></a>[合成姿态回放](attitude.md#合成姿态回放) · <a id="时钟漂移与陀螺仪零偏联合标定"></a>[时钟漂移与陀螺仪零偏联合标定](attitude.md#时钟漂移与陀螺仪零偏联合标定) · <a id="时间戳抖动与长时间视觉中断"></a>[时间戳抖动与长时间视觉中断](attitude.md#时间戳抖动与长时间视觉中断) · <a id="在线陀螺仪零偏跟踪"></a>[在线陀螺仪零偏跟踪](attitude.md#在线陀螺仪零偏跟踪) · <a id="连续错误视觉定位"></a>[连续错误视觉定位](attitude.md#连续错误视觉定位) · <a id="相机与-imu-安装旋转误差"></a>[相机与 IMU 安装旋转误差](attitude.md#相机与-imu-安装旋转误差) · <a id="自动估计相机与-imu-安装旋转"></a>[自动估计相机与 IMU 安装旋转](attitude.md#自动估计相机与-imu-安装旋转) · <a id="相机与-imu-联合标定"></a>[相机与 IMU 联合标定](attitude.md#相机与-imu-联合标定) · <a id="大时差搜索与周期运动歧义"></a>[大时差搜索与周期运动歧义](attitude.md#大时差搜索与周期运动歧义)
+<a id="光束法平差"></a>[光束法平差](geometry.md#光束法平差)
 
 ### [角点、特征匹配与拼接](features.md)
 
@@ -70,11 +61,11 @@
 
 <a id="orb-多尺度特征"></a>[ORB 多尺度特征](features.md#orb-多尺度特征) · <a id="单应矩阵与-ransac"></a>[单应矩阵与 RANSAC](features.md#单应矩阵与-ransac) · <a id="双图自动拼接"></a>[双图自动拼接](features.md#双图自动拼接)
 
-### [光流、视频防抖与目标跟踪](tracking.md)
+### [光流、视频防抖与模板匹配](tracking.md)
 
 <a id="多尺度-lucaskanade-稀疏光流"></a>[多尺度 Lucas–Kanade 稀疏光流](tracking.md#多尺度-lucaskanade-稀疏光流) · <a id="复用光流金字塔"></a>[复用光流金字塔](tracking.md#复用光流金字塔) · <a id="首次跟踪的存储准备"></a>[首次跟踪的存储准备](tracking.md#首次跟踪的存储准备) · <a id="视频防抖"></a>[视频防抖](tracking.md#视频防抖) · <a id="防抖外部存储"></a>[防抖外部存储](tracking.md#防抖外部存储)
 
-<a id="灰度模板定位"></a>[灰度模板定位](tracking.md#灰度模板定位) · <a id="归一化相关与金字塔搜索"></a>[归一化相关与金字塔搜索](tracking.md#归一化相关与金字塔搜索) · <a id="边缘形状匹配"></a>[边缘形状匹配](tracking.md#边缘形状匹配) · <a id="平面目标定位"></a>[平面目标定位](tracking.md#平面目标定位) · <a id="单目标连续跟踪"></a>[单目标连续跟踪](tracking.md#单目标连续跟踪) · <a id="失锁重捕获与多目标追踪"></a>[失锁重捕获与多目标追踪](tracking.md#失锁重捕获与多目标追踪)
+<a id="灰度模板定位"></a>[灰度模板定位](tracking.md#灰度模板定位) · <a id="归一化相关与金字塔搜索"></a>[归一化相关与金字塔搜索](tracking.md#归一化相关与金字塔搜索) · <a id="边缘形状匹配"></a>[边缘形状匹配](tracking.md#边缘形状匹配) · <a id="平面目标定位"></a>[平面目标定位](tracking.md#平面目标定位)
 
 ### [图像、视频与摄像头](io.md)
 
@@ -86,7 +77,7 @@
 
 ### [树莓派验证记录](platform.md)
 
-<a id="树莓派-5-原生验证"></a>[树莓派 5 原生验证](platform.md#树莓派-5-原生验证) · <a id="usb-摄像头红色圆形标记跟踪"></a>[USB 摄像头红色圆形标记跟踪](platform.md#usb-摄像头红色圆形标记跟踪)
+<a id="树莓派-5-原生验证"></a>[树莓派 5 原生验证](platform.md#树莓派-5-原生验证)
 
 ### [构建与接入](build.md)
 
@@ -128,13 +119,10 @@
 | 特征匹配 | `brief`、`orb`、`BFMatcher`、`NORM_HAMMING` | 256 位描述子、最近邻与交叉验证 |
 | 角点检测 | `cornerHarris`、`cornerMinEigenVal`、`goodFeaturesToTrack`、`fast` | U8C1 灰度输入 |
 | 边缘检测 | `canny` | 单通道 8U 输入，支持 L1、L2 梯度幅值 |
-| 高层感知 | `TargetModel`、`ObjectTracker`、`MarkerPipeline` | 建模、跟踪、失锁与搜索诊断 |
 | 标定文件 | `loadCameraCalibration`、`loadBoardExtrinsics` | 分辨率校验与棋盘位姿读写 |
-| 平面定位 | `WorkPlaneLocator`、`PlanarMotion` | 射线求交、速度与短时预测 |
-| 运动与几何 | `MonocularOdometry`、`RigidTransform` | 固定地图位姿与坐标变换 |
+| 三维几何 | `RigidTransform` | 刚体变换与坐标转换 |
 
 **视频输入输出**　支持 Linux V4L2 摄像头和可选的 FFmpeg 本地视频文件读写。
-
 
 ## 和 OpenCV 的差异
 

@@ -1,10 +1,6 @@
 // 单线程内存基准。用同一计数器观察 Mat、容器和工作空间在同一时刻的存活量。
-#include "../src/core/memory_stats.hpp"
-#include "marker_scene.hpp"
-#include "perception_scene.hpp"
-#include "test_utils.hpp"
+#include "memory_benchmark.hpp"
 #include <algorithm>
-#include "allocation_counter.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -13,29 +9,11 @@
 #include <new>
 
 using namespace allocation_counter;
+using memory_benchmark::baseline;
+using memory_benchmark::measure;
 
 namespace {
 using namespace mycv;
-
-// 每个场景只保留它自己的输入、输出和状态。Mat 计数是总计的子集。
-size_t baseline;
-template <class F> void measure(const char *name, const Mat &src, F run) {
-    const size_t start = live.load();
-    auto before = detail::bufferStats();
-    detail::resetBufferPeak();
-    peak = start;
-    calls = requested = 0;
-    run();
-    auto after = detail::bufferStats();
-    const size_t end = live.load(), high = peak.load();
-    CHECK(high >= start && high >= end);
-    CHECK(high - baseline >= after.peakBytes);
-    CHECK(calls >= after.allocations - before.allocations);
-    std::printf("%s,%dx%d,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu,%zu\n", name, src.cols, src.rows,
-                start - baseline, high - baseline, end - baseline, high - start, calls.load(),
-                requested.load(), before.liveBytes, after.peakBytes,
-                after.allocations - before.allocations);
-}
 
 void images(int w, int h) {
     auto gray = cvtColor(makeRandomBGR(h, w, 317), COLOR_BGR2GRAY);
@@ -238,198 +216,12 @@ void video(int w, int h, bool external) {
     if (external) CHECK(fixed.allocations() == 0 && fixed.peakBytes() == scratch.size());
     CHECK(stab.workspace().reservedBytes() == 0);
 }
-void endurance(bool texture) {
-    Mat frame(120, 192, U8C3);
-    auto patch = blur(makeRandomBGR(48, 56, 46), {3, 3});
-    ObjectTracker tracker;
-    auto draw = [&](int x) {
-        frame.setTo(Scalar::all(100));
-        if (x < 0) return;
-        if (texture) {
-            auto dst = frame.roi({x, 36, 56, 48});
-            patch.copyTo(dst);
-        } else {
-            circle(frame, {x + 28, 60}, 14, Scalar(15, 20, 210), -1);
-        }
-    };
-    draw(40);
-    bool selected = texture ? tracker.select(frame, {40, 36, 56, 48})
-                            : tracker.selectAt(frame, {68, 60}, 0);
-    CHECK(selected);
-    if (!selected) return;
-    if (texture) tracker.prepareTexture();
-    double worst = 0;
-    auto check = [&](const TargetResult &r, int x, TrackState state) {
-        CHECK(r.state == state && r.valid() == (x >= 0));
-        if (r.valid()) {
-            auto center = r.track->center;
-            double error = std::hypot(center.x - (x + (texture ? 27.5 : 28)),
-                                      center.y - (texture ? 59.5 : 60));
-            CHECK(error < 1);
-            worst = std::max(worst, error);
-        }
-    };
-    constexpr int frames = 2048, cycles = 64;
-    measure(texture ? "texture_continuous" : "color_continuous", frame, [&] {
-        for (int i = 1; i <= frames; ++i) {
-            int x = 40 + std::min(i % 32, 32 - i % 32);
-            draw(x);
-            check(tracker.update(frame), x, TrackState::Tracking);
-        }
-    });
-    CHECK(calls == 0);
-    size_t held = 0;
-    measure(texture ? "texture_recovery" : "color_recovery", frame, [&] {
-        for (int i = 0; i < cycles; ++i) {
-            draw(-1);
-            check(tracker.update(frame), -1, TrackState::Lost);
-            int x = texture && i % 2 == 0 ? 100 : 40;
-            draw(x);
-            check(tracker.update(frame), x, TrackState::Reacquired);
-            if (texture) tracker.prepareTexture();
-            auto before = calls.load();
-            check(tracker.update(frame), x, TrackState::Tracking);
-            CHECK(calls == before);
-            if (!i) held = live.load();
-            CHECK(live == held);
-        }
-    });
-    if (!texture) CHECK(calls == 0);
-    std::fprintf(stderr, "%s frames=%d recoveries=%d maxError=%.5f px\n",
-                 texture ? "texture" : "color", frames + 3 * cycles, cycles, worst);
-}
 } // namespace
 
-int main(int argc, char **argv) {
-    bool markers = argc == 2 && std::strcmp(argv[1], "--markers") == 0;
-    bool point = argc == 2 && std::strcmp(argv[1], "--point-tracker") == 0;
-    bool phases = argc == 2 && std::strcmp(argv[1], "--perception") == 0;
-    bool stress = argc == 2 && std::strcmp(argv[1], "--endurance") == 0;
-    if (argc != 1 && !markers && !point && !phases && !stress) return 2;
-    std::puts("case,size,start_bytes,peak_bytes,end_bytes,above_start,allocations,requested_bytes,"
-              "mat_start,mat_peak,mat_allocations");
-    baseline = live.load();
-    {
-        Mat m(8, 16, U8C1);
-        auto held = live.load();
-        CHECK(held >= baseline + 128);
-        std::vector<uint8_t> bytes(512);
-        CHECK(live >= held + 512);
-    }
-    if (stress) {
-        for (bool texture : {false, true}) {
-            endurance(texture);
-            CHECK(live == baseline);
-        }
-        return testResult("bench_memory");
-    }
-    if (phases) {
-        for (bool texture : {false, true}) {
-            perception_scene::replay(texture, [&](const char *phase, const Mat &frame, auto run) {
-                char name[64];
-                std::snprintf(name, sizeof(name), "%s_%s", texture ? "texture" : "color", phase);
-                measure(name, frame, run);
-                if ((!texture && std::strcmp(phase, "select")) || !std::strcmp(phase, "steady"))
-                    CHECK(calls == 0);
-            });
-            CHECK(live == baseline);
-        }
-        {
-            auto frame = makeRandomBGR(240, 320, 83);
-            auto gray = cvtColor(frame, COLOR_BGR2GRAY);
-            FrameTree frames("base", LengthUnit::Millimetre);
-            frames.add("tool", "base", {});
-            frames.add("camera", "tool", RigidTransform({1, 0, 0, 0, -1, 0, 0, 0, -1}));
-            measure("plane_10000", gray, [&] {
-                for (int i = 0; i < 10000; ++i) {
-                    frames.update("tool", RigidTransform::fromEuler({}, {i, 0, 600}));
-                    WorkPlaneLocator locator({600, 600, 160, 120}, frames.transform("camera", "base"));
-                    auto result = locator.locate({170, 120});
-                    CHECK(result.valid() && std::abs((*result.point)[0] - i - 10) < 1e-8);
-                }
-            });
-            CHECK(calls == 0);
-            ArmLimits limits{{-100, -100, 500}, {100, 100, 700}, 100};
-            SimulatedArm arm(limits, {0, 0, 600});
-            ServoOptions control{limits};
-            control.offset = {0, 0, 600};
-            PositionServo servo(control);
-            measure("servo_10000", gray, [&] {
-                for (int i = 0; i < 10000; ++i) {
-                    double now = i / 60.;
-                    arm.advance(now);
-                    auto p = arm.position();
-                    frames.update("tool", RigidTransform::fromEuler({}, p));
-                    WorkPlaneLocator locator({600, 600, 160, 120}, frames.transform("camera", "base"));
-                    auto point = locator.locate({float(160 + 30 * std::cos(now) - p[0]), 120}, now);
-                    if (i % 200 == 0) point = {PlaneStatus::Lost, {}, now};
-                    auto report = servo.step(arm, point, now);
-                    CHECK(report.status == (i % 200 ? ServoStatus::Following : ServoStatus::Lost));
-                }
-            });
-            CHECK(calls == 0);
-            auto pattern = gray.roi({15, 20, 24, 24});
-            measure("peak_only", gray, [&] {
-                auto peak = matchTemplatePeak(gray, pattern, TemplateMetric::ZNCC);
-                CHECK(peak.bounds.x == 15 && peak.bounds.y == 20);
-            });
-            CHECK(calls == 0);
-            ObjectTrackerOptions options;
-            options.texture = {3, 2};
-            ObjectTracker tracker(options);
-            tracker.setModel(TargetModel::fromROI(gray, {15, 20, 56, 48}));
-            frame.setTo(Scalar::all(100));
-            CHECK(!tracker.update(frame).valid());
-            for (int i = 0; i < 2; ++i) {
-                measure("texture_deferred", frame, [&] { CHECK(!tracker.update(frame).valid()); });
-                CHECK(calls == 0 && tracker.report()->path == ObjectPath::Deferred);
-            }
-        }
-        CHECK(live == baseline);
-        return testResult("bench_memory");
-    }
+int main(int argc, char **) {
+    if (argc != 1) return 2;
+    memory_benchmark::begin();
     for (Size s : {Size{640, 480}, Size{1280, 720}, Size{1920, 1080}}) {
-        if (point) {
-            {
-                Mat frame(s.height, s.width, U8C3);
-                ObjectTracker tracker;
-                ObjectTracker loaded;
-                for (int i = 0; i <= 60; ++i) {
-                    frame.setTo(Scalar::all(70));
-                    circle(frame, {50 + 2 * i, 50}, 14, Scalar(15, 20, 210), -1);
-                    if (!i) {
-                        measure("color_select", frame,
-                                [&] { CHECK(tracker.selectAt(frame, {50, 50}, 0)); });
-                        loaded.setModel(tracker.model());
-                        loaded.prepareColor(s);
-                    } else {
-                        measure("color_loaded", frame,
-                                [&] { CHECK(loaded.update(frame).valid()); });
-                        CHECK(calls == 0);
-                        measure("color_follow", frame,
-                                [&] { CHECK(tracker.update(frame).valid()); });
-                        CHECK(calls == 0);
-                    }
-                }
-            }
-            CHECK(live == baseline);
-            continue;
-        }
-        if (markers) {
-            {
-                marker_scene::Scene scene(s);
-                MarkerPipeline pipeline(MarkerDetector(s, scene.options, {2}), scene.tracker);
-                for (int i = 0; i < scene.frames; ++i) {
-                    scene.draw(i, 16);
-                    measure("marker_track", scene.image, [&] { scene.process(); });
-                    CHECK(calls == 0);
-                    measure("marker_pipeline", scene.image, [&] { pipeline.run(scene.image); });
-                    CHECK(calls == 0);
-                }
-            }
-            CHECK(live == baseline);
-            continue;
-        }
         images(s.width, s.height);
         CHECK(live == baseline);
         reduction(s.width, s.height);

@@ -39,7 +39,6 @@ target_sources(mycv PRIVATE
   src/imgproc/shape_match.cpp
   src/imgproc/contours.cpp
   src/imgproc/components.cpp
-  src/imgproc/markers.cpp
   src/imgproc/polygon.cpp
   src/imgproc/fitting.cpp
   src/imgproc/draw.cpp
@@ -57,9 +56,6 @@ target_sources(mycv PRIVATE
 target_sources(mycv PRIVATE
   src/calib3d/camera.cpp
   src/calib3d/rigid.cpp
-  src/calib3d/frames.cpp
-  src/calib3d/hand_eye.cpp
-  src/calib3d/hand_eye_ransac.cpp
   src/calib3d/epipolar.cpp
   src/calib3d/bundle.cpp
   src/calib3d/stereo.cpp
@@ -72,34 +68,14 @@ target_sources(mycv PRIVATE
 # video
 target_sources(mycv PRIVATE
   src/video/tracking.cpp
-  src/video/target_tracker.cpp
-  src/video/multi_tracker.cpp
-  src/video/marker_tracker.cpp
   src/video/template_pyramid.cpp
   src/video/stabilizer.cpp
-  src/video/odometry.cpp
-  src/video/attitude.cpp
-  src/video/association.cpp
 )
 
 # stitching
 target_sources(mycv PRIVATE
   src/stitching/stitch.cpp
 )
-
-# perception
-target_sources(mycv PRIVATE
-  src/perception/target_model.cpp
-  src/perception/object_tracker.cpp
-  src/perception/work_plane.cpp
-  src/perception/planar_motion.cpp
-  src/perception/rectangle_pose.cpp
-  src/perception/color_target.cpp
-  src/perception/model_io.cpp
-)
-
-# robot
-target_sources(mycv PRIVATE src/robot/servo.cpp)
 
 # io
 target_sources(mycv PRIVATE

@@ -7,8 +7,6 @@
 #include <mycv/calib3d/bundle.hpp>
 #include <mycv/calib3d/camera.hpp>
 #include <mycv/calib3d/epipolar.hpp>
-#include <mycv/calib3d/frames.hpp>
-#include <mycv/calib3d/hand_eye.hpp>
 #include <mycv/calib3d/rigid.hpp>
 #include <mycv/calib3d/stereo.hpp>
 #include <mycv/core/arithm.hpp>
@@ -30,7 +28,6 @@
 #include <mycv/imgproc/edge.hpp>
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/geom.hpp>
-#include <mycv/imgproc/markers.hpp>
 #include <mycv/imgproc/morph.hpp>
 #include <mycv/imgproc/row_pipeline.hpp>
 #include <mycv/imgproc/shape_match.hpp>
@@ -42,12 +39,5 @@
 #include <mycv/io/calibration.hpp>
 #include <mycv/io/image.hpp>
 #include <mycv/io/video.hpp>
-#include <mycv/perception.hpp>
-#include <mycv/robot/servo.hpp>
-#include <mycv/video/attitude.hpp>
-#include <mycv/video/marker_tracker.hpp>
-#include <mycv/video/multi_tracker.hpp>
-#include <mycv/video/odometry.hpp>
 #include <mycv/video/stabilizer.hpp>
-#include <mycv/video/target_tracker.hpp>
 #include <mycv/video/tracking.hpp>

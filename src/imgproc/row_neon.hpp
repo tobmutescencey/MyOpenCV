@@ -1,29 +1,45 @@
 #pragma once
+#include "gray.hpp"
 #include <arm_neon.h>
 #include <type_traits>
 
 namespace mycv::detail {
-// 每次交织读取八个 BGR 像素，先扩成 16 位，再用 32 位累加和舍入右移。
+// 同时处理两组八像素，保留标量路径的 15 位权重和唯一一次舍入。
+inline uint8x8_t gray8(uint8x8_t blue, uint8x8_t green, uint8x8_t red) {
+    const auto b = vmovl_u8(blue), g = vmovl_u8(green), r = vmovl_u8(red);
+    auto lo = vmull_n_u16(vget_low_u16(b), grayBlue);
+    auto hi = vmull_high_n_u16(b, grayBlue);
+    lo = vmlal_n_u16(lo, vget_low_u16(g), grayGreen);
+    hi = vmlal_high_n_u16(hi, g, grayGreen);
+    lo = vmlal_n_u16(lo, vget_low_u16(r), grayRed);
+    hi = vmlal_high_n_u16(hi, r, grayRed);
+    return vmovn_u16(vrshrn_high_n_u32(vrshrn_n_u32(lo, 15), hi, 15));
+}
+
 template <bool Binary = false>
 inline int grayNeon(const uint8_t *src, uint8_t *dst, int width, uint8_t threshold = 0,
                     bool inverse = false) {
     int x = 0;
-    for (; width - x >= 8; x += 8, src += 24) {
-        auto rgb = vld3_u8(src);
-        auto b = vmovl_u8(rgb.val[0]), g = vmovl_u8(rgb.val[1]), r = vmovl_u8(rgb.val[2]);
-        auto half = [](uint16x4_t b, uint16x4_t g, uint16x4_t r) {
-            auto s = vmull_n_u16(b, 3735);
-            s = vmlal_n_u16(s, g, 19235);
-            return vrshrn_n_u32(vmlal_n_u16(s, r, 9798), 15);
-        };
-        auto lo = half(vget_low_u16(b), vget_low_u16(g), vget_low_u16(r));
-        auto hi = half(vget_high_u16(b), vget_high_u16(g), vget_high_u16(r));
-        auto bytes = vmovn_u16(vcombine_u16(lo, hi));
+    for (; width - x >= 16; x += 16, src += 48) {
+        const auto p = vld3q_u8(src);
+        auto lo = gray8(vget_low_u8(p.val[0]), vget_low_u8(p.val[1]), vget_low_u8(p.val[2]));
+        auto hi = gray8(vget_high_u8(p.val[0]), vget_high_u8(p.val[1]), vget_high_u8(p.val[2]));
+        auto bytes = vcombine_u8(lo, hi);
+        if constexpr (Binary) {
+            bytes = vcgtq_u8(bytes, vdupq_n_u8(threshold));
+            if (inverse) bytes = vmvnq_u8(bytes);
+        }
+        vst1q_u8(dst + x, bytes);
+    }
+    if (width - x >= 8) {
+        auto p = vld3_u8(src);
+        auto bytes = gray8(p.val[0], p.val[1], p.val[2]);
         if constexpr (Binary) {
             bytes = vcgt_u8(bytes, vdup_n_u8(threshold));
             if (inverse) bytes = vmvn_u8(bytes);
         }
         vst1_u8(dst + x, bytes);
+        x += 8;
     }
     return x;
 }

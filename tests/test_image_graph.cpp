@@ -151,7 +151,58 @@ static void checkRowBoundaries() {
     CHECK(norm(result[3], blur(threshold(small, 80, 255, THRESH_BINARY), {5, 5}), NORM_INF) == 0);
 }
 
+static void checkBorrowedOutputs() {
+    constexpr Size size{8, 3};
+    const ImageGraphPlan gray(size, std::array{Step::gray()}, {0});
+    const ImageGraphPlan mask(size, std::array{Step::gray(), Step::binary(0, 100)}, {1});
+    std::array<uint8_t, 24> arena{};
+    Mat input(3, 8, U8C3, Scalar(80, 80, 80));
+    const auto output = gray.run(input, arena.data(), arena.size());
+    auto alias = output[0];
+    auto roi = alias.roi({1, 1, 2, 1});
+    auto saved = alias.clone();
+    CHECK(!alias.owner && alias.data == arena.data() && saved.ptr(1)[1] == 80);
+    input.setTo(Scalar(140, 140, 140));
+    gray.run(input, arena.data(), arena.size());
+    CHECK(roi.ptr(0)[0] == 140);
+    mask.run(input, arena.data(), arena.size());
+    CHECK(alias.ptr(1)[1] == 255 && saved.ptr(1)[1] == 80);
+}
+
+static void checkResources() {
+    constexpr Size size{640, 480};
+    const std::array nodes{Step::gray(), Step::gaussian3(0), Step::subtract(0, 1),
+                           Step::blur(0, {5, 5}), Step::pyrDownGray()};
+    const ImageGraphPlan graph(size, nodes, {2});
+    CHECK(graph.pruned(3) && graph.pruned(4) && !graph.pruned(0));
+    CHECK(graph.layout().lifetime(3).bytes == 0 && graph.layout().lifetime(8).bytes == 0);
+    CHECK(graph.canStreamGraph());
+    const auto frame = graph.frameRequirements();
+    const auto stream = graph.streamRequirements();
+    CHECK(!frame.fitsArena(128 * 1024) && stream.fitsArena(128 * 1024));
+    CHECK(frame.inputBytes == 640 * 480 * 3 && stream.inputBytes == 640 * 3);
+    CHECK(frame.materializedOutputBytes == 640 * 480 && stream.materializedOutputBytes == 0);
+    CHECK(frame.intermediatePeakBytes == 2 * 640 * 480);
+    CHECK(frame.workspaceBytes == graph.rowPlan(1).workspaceBytes);
+    CHECK(frame.arenaBytes == graph.layout().bytes() && frame.alignment == graph.layout().alignment());
+    CHECK(stream.waitingBytes == 640 && stream.historyBytes == 1280);
+    CHECK(stream.currentRowBytes == 1280 && stream.maxDispatchDepth == 3);
+    CHECK(stream.planObjectBytes == sizeof graph);
+    CHECK(stream.executorObjectBytes == sizeof(ImageGraphStream<5>));
+    CHECK(stream.workspaceBytes == graph.streamPlan().workspaceBytes);
+    CHECK(stream.workspaceBytes == stream.waitingBytes + stream.currentRowBytes +
+                                       stream.historyBytes + stream.executionTableBytes +
+                                       stream.alignmentPaddingBytes);
+    CHECK(!stream.fitsArena(stream.workspaceBytes - 1));
+    CHECK(throwsAs<std::bad_alloc>([&] { ImageGraphPlan g(size, nodes, {2}, 128 * 1024); }));
+    const ImageGraphPlan chain(size, std::array{Step::gray(), Step::gaussian3(0),
+                                               Step::binary(1, 120), Step::binary(0, 10)}, {2});
+    CHECK(chain.streamRequirements().maxDispatchDepth == 1 && chain.pruned(3));
+}
+
 int main() {
+    checkBorrowedOutputs();
+    checkResources();
     checkRows({1, 1});
     checkRows({129, 2});
     checkRows({35, 17});

@@ -39,13 +39,14 @@ template <std::size_t N> class BufferSchedule {
     }
 
     // 保留的结果视为在末尾另有一次读取。生成计划不改变当前记录。
-    MemoryPlan<N> compile(std::initializer_list<std::size_t> retained = {}) const {
+    MemoryPlan<N> compile(std::initializer_list<std::size_t> retained = {},
+                          PlanningStrategy strategy = PlanningStrategy::FirstFit) const {
         auto ranges = buffers_;
         for (const auto &b : ranges)
             if (!b.end) throw std::invalid_argument("BufferSchedule: missing write");
         for (auto id : retained)
             ranges.at(id).end = steps_ + 1;
-        return MemoryPlan<N>(ranges);
+        return MemoryPlan<N>(ranges, strategy);
     }
 
   private:

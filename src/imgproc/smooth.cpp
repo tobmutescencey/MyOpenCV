@@ -1,7 +1,10 @@
 #include "../core/workspace.hpp"
 #include "../core/workspace_layout.hpp"
 #include "detail.hpp"
+#include "filter3.hpp"
 #include "filter_internal.hpp"
+#include "fixed_filter.hpp"
+#include "row_pipeline.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -182,6 +185,16 @@ void gaussianBlur(const Mat &input, Mat &dst, Size ksize, double sigmaX, double 
     const int kh = (H == 1) ? 1 : ksize.height;
     if (kw > 2LL * W - 1 || kh > 2LL * H - 1)
         throw std::runtime_error("gaussianBlur: ksize 比图大太多");
+
+    if (channels(src.type) <= 4 && ksize.width == ksize.height && ksize.width >= 3 &&
+        ksize.width <= 7 && sigmaX <= 0 && sigmaY <= 0 && border == BORDER_REFLECT_101) {
+        dst.create(H, W, src.type);
+        constexpr auto op = detail::FixedFilter::Gaussian;
+        if (ksize.width == 5) return detail::fixedFilter<op, 2>(src, dst);
+        if (ksize.width == 7) return detail::fixedFilter<op, 3>(src, dst);
+        if (src.type == U8C1) return detail::filter3Image<RowOp::Gaussian3>(src, dst);
+        return detail::fixedFilter<op, 1>(src, dst);
+    }
 
     // sigmaY<=0 取 sigmaX，和 OpenCV 的 sigma2=sigma1 一致
     const std::vector<int32_t> kx = gaussianKernelFixed(kw, sigmaX);

@@ -72,6 +72,20 @@ template <size_t N> struct GraphStreamPlan {
     std::array<size_t, N> delayRows{}; // 从外部输入到各节点的累计延迟
 };
 
+struct GraphResources {
+    // 外部输入、计划和执行器对象不占用 arena。未计栈、外部行填充或回调存储。
+    size_t inputBytes = 0, planObjectBytes = 0, executorObjectBytes = 0;
+    size_t arenaBytes = 0, alignment = 1;
+    // 整帧各类独立峰值可能出现在不同时刻，不能直接相加。
+    size_t materializedOutputBytes = 0, intermediatePeakBytes = 0, workspaceBytes = 0;
+    // 多段流式 workspaceBytes 的五项组成。
+    size_t historyBytes = 0, currentRowBytes = 0, waitingBytes = 0;
+    size_t executionTableBytes = 0, alignmentPaddingBytes = 0;
+    size_t maxDispatchDepth = 0;
+
+    bool fitsArena(size_t capacity) const noexcept { return arenaBytes <= capacity; }
+};
+
 template <size_t N> class ImageGraphStream;
 
 // 前 N 个计划条目为节点输出，后 N 个为各自的工作区。节点按数组顺序同步执行。
@@ -82,12 +96,62 @@ template <size_t N> class ImageGraphPlan {
   public:
     ImageGraphPlan(Size input, const std::array<GraphStep, N> &steps,
                    std::initializer_list<size_t> outputs,
-                   size_t budget = std::numeric_limits<size_t>::max())
-        : input_(input), steps_(steps), layout_(compile(outputs)) {
+                   size_t budget = std::numeric_limits<size_t>::max(),
+                   PlanningStrategy strategy = PlanningStrategy::FirstFit)
+        : input_(input), steps_(steps), layout_(compile(outputs, strategy)) {
         if (layout_.bytes() > budget) throw std::bad_alloc();
     }
 
     const MemoryPlan<2 * N> &layout() const noexcept { return layout_; }
+    bool pruned(size_t i) const { return !needed_.at(i); }
+
+    GraphResources frameRequirements() const {
+        GraphResources r;
+        r.inputBytes = size_t(input_.width) * 3 * input_.height;
+        r.planObjectBytes = sizeof(*this);
+        r.arenaBytes = layout_.bytes();
+        r.alignment = layout_.alignment();
+        for (size_t i = 0; i < N; ++i) {
+            if (keep_[i]) r.materializedOutputBytes += layout_.lifetime(i).bytes;
+            r.workspaceBytes = std::max(r.workspaceBytes, layout_.lifetime(N + i).bytes);
+            size_t live = 0;
+            for (size_t j = 0; j <= i; ++j) {
+                const auto b = layout_.lifetime(j);
+                if (!keep_[j] && i < b.end) live += b.bytes;
+            }
+            r.intermediatePeakBytes = std::max(r.intermediatePeakBytes, live);
+        }
+        return r;
+    }
+
+    GraphResources streamRequirements(RowPipelineOptions options = {}) const {
+        const auto plan = streamPlan(options);
+        GraphResources r;
+        r.inputBytes = size_t(input_.width) * 3;
+        r.planObjectBytes = sizeof(*this);
+        r.executorObjectBytes = sizeof(ImageGraphStream<N>);
+        r.arenaBytes = r.workspaceBytes = plan.workspaceBytes;
+        std::array<size_t, N> depth{};
+        for (size_t i = 0; i < N; ++i) {
+            if (plan.waitingRows[i]) {
+                const auto &s = steps_[i];
+                depth[i] = 1 + std::max(depth[s.input_], depth[s.right_]);
+                r.waitingBytes += plan.waitingRows[i] * input_.width;
+            } else if (segmentFirst_[i] != N) {
+                const auto &first = steps_[segmentFirst_[i]];
+                depth[i] = first.root() ? 1 : 1 + depth[first.input_];
+                const auto part = planRowPipeline(input_, segment(i), options);
+                r.currentRowBytes += input_.width;
+                r.historyBytes += (part.bufferedRows - 1) * input_.width;
+                r.executionTableBytes += part.stages * RowPipeline::stageBytes();
+            }
+            r.maxDispatchDepth = std::max(r.maxDispatchDepth, depth[i]);
+        }
+        r.alignmentPaddingBytes = r.workspaceBytes - r.waitingBytes - r.historyBytes -
+                                  r.currentRowBytes - r.executionTableBytes;
+        return r;
+    }
+
     Size outputSize(size_t i) const { return sizes_.at(i); }
     bool fused(size_t i) const { return fused_.at(i); }
 
@@ -111,6 +175,7 @@ template <size_t N> class ImageGraphPlan {
         GraphStreamPlan<N> plan;
         for (size_t i = 0; i < N; ++i) {
             const auto &s = steps_[i];
+            if (!needed_[i]) continue;
             const auto prior = s.root() ? 0 : plan.delayRows[s.input_];
             if (s.op_ == Op::Subtract) {
                 const auto other = plan.delayRows[s.right_];
@@ -134,7 +199,7 @@ template <size_t N> class ImageGraphPlan {
                 plan.workspaceBytes += bytes;
                 continue;
             }
-            plan.delayRows[i] = prior + rowOperatorTraits(rows_[i].op).halo.bottom;
+            plan.delayRows[i] = prior + rowOperatorTraits(rows_[i].op).delayRows();
             if (segmentFirst_[i] == N) continue;
             const auto part = planRowPipeline(input_, segment(i), options);
             MYCV_ASSERT(part.workspaceBytes <=
@@ -162,7 +227,7 @@ template <size_t N> class ImageGraphPlan {
                     before(bgr.ptr(bgr.rows - 1) + size_t(bgr.cols) * 3, base));
         std::array<Mat, N> images;
         for (size_t i = 0; i < N; ++i) {
-            if (fused_[i]) continue;
+            if (!needed_[i] || fused_[i]) continue;
             const auto &step = steps_[i];
             auto &dst = images[i];
             dst = Mat::wrap(sizes_[i].height, sizes_[i].width, U8C1,
@@ -228,7 +293,9 @@ template <size_t N> class ImageGraphPlan {
             bool neighborhood = false;
             for (; end < N; ++end) {
                 const auto &s = steps_[end];
-                if (s.op_ == Op::Down || s.op_ == Op::Blur || s.op_ == Op::Subtract) break;
+                if (!needed_[end] || s.op_ == Op::Down || s.op_ == Op::Blur ||
+                    s.op_ == Op::Subtract)
+                    break;
                 if (end > first &&
                     (s.root() || s.input_ != end - 1 || keep_[end - 1] || readers[end - 1] != 1))
                     break;
@@ -256,7 +323,7 @@ template <size_t N> class ImageGraphPlan {
                 neighborhood |= rowOperatorTraits(op).access == AccessPattern::Neighborhood;
             }
             if (first == end) {
-                if (steps_[first].op_ != Op::Subtract) streamable_ = false;
+                if (needed_[first] && steps_[first].op_ != Op::Subtract) streamable_ = false;
             } else
                 segmentFirst_[end - 1] = first;
             if (neighborhood) {
@@ -268,20 +335,28 @@ template <size_t N> class ImageGraphPlan {
         }
     }
 
-    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs) {
+    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs,
+                              PlanningStrategy strategy) {
         MYCV_ASSERT(input_.width > 0 && input_.height > 0 && outputs.size());
         MYCV_ASSERT(size_t(input_.width) <= std::numeric_limits<size_t>::max() / 3 / input_.height);
         for (auto id : outputs)
             keep_.at(id) = true;
         std::array<size_t, N> readers{};
-        for (size_t i = 0; i < N; ++i) {
+        needed_ = keep_;
+        for (size_t i = N; i-- > 0;) {
             const auto &step = steps_[i];
             if (!step.root()) {
                 MYCV_ASSERT(step.input_ < i);
-                ++readers[step.input_];
+                if (needed_[i]) {
+                    needed_[step.input_] = true;
+                    ++readers[step.input_];
+                }
                 if (step.op_ == Op::Subtract) {
                     MYCV_ASSERT(step.right_ < i);
-                    ++readers[step.right_];
+                    if (needed_[i]) {
+                        needed_[step.right_] = true;
+                        ++readers[step.right_];
+                    }
                 }
             }
         }
@@ -289,7 +364,7 @@ template <size_t N> class ImageGraphPlan {
         const bool fuseGray = rowOperatorTraits(RowOp::BgrToGray).canFuseThreshold;
         for (size_t i = 0; i < N; ++i) {
             const auto &step = steps_[i];
-            if (fused_[i] || streamsAt(i)) continue;
+            if (!needed_[i] || fused_[i] || streamsAt(i)) continue;
             const auto j = step.input_;
             if (fuseGray && step.op_ == Op::Binary && steps_[j].op_ == Op::Gray &&
                 readers[j] == 1 && !keep_[j])
@@ -313,25 +388,31 @@ template <size_t N> class ImageGraphPlan {
                 req.workspaceBytes = row.workspaceBytes;
                 req.alignment = 1;
             }
+            if (s.op_ == Op::Subtract) {
+                const auto rhs = sizes_[s.right_];
+                MYCV_ASSERT(size.width == rhs.width && size.height == rhs.height);
+            }
+            if (!needed_[i]) {
+                schedule.step({}, {{i, 0}, {N + i, 0}});
+                continue;
+            }
             const BufferWrite image{i, fused_[i] ? 0 : req.outputBytes};
             const auto scratch = BufferWrite::scratch(N + i, req);
             const auto &first = streamsAt(i) ? steps_[starts_[i]] : s;
             if (s.op_ == Op::Subtract) {
-                const auto rhs = sizes_[s.right_];
-                MYCV_ASSERT(size.width == rhs.width && size.height == rhs.height);
                 schedule.step({s.input_, s.right_}, {image, scratch});
             } else if (fused_[i] || first.root() || fused_[first.input_])
                 schedule.step({}, {image, scratch});
             else
                 schedule.step({first.input_}, {image, scratch});
         }
-        return schedule.compile(outputs);
+        return schedule.compile(outputs, strategy);
     }
 
     Size input_;
     std::array<GraphStep, N> steps_;
     std::array<Size, N> sizes_{};
-    std::array<bool, N> keep_{}, fused_{};
+    std::array<bool, N> keep_{}, needed_{}, fused_{};
     std::array<RowStep, N> rows_{};
     std::array<size_t, N> starts_{};
     std::array<size_t, N> segmentFirst_{};

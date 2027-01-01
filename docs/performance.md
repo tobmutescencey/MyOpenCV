@@ -13,7 +13,6 @@
 | [pyrDownGray](core.md#查询内存需求) | `pyrDownGrayMemory` 给出对齐起点的精确字节数和输出像素数（U8C1） | 输入、输出行填充、重叠时的快照 |
 | [RowPipeline](streaming.md#可组合的逐行预处理) | `planRowPipeline` 给出输入行大小、延迟、缓存行数和工作区上界 | 输入行、流水线对象、回调保留的结果 |
 | [连通域](../include/mycv/imgproc/components.hpp) | `componentMemory` 用于整图结果上界，`componentStreamMemory` 用于逐行回调 | 输出向量或回调存储、流对象 |
-| [标记检测](../include/mycv/imgproc/markers.hpp) | `markerMemory`、`colorMarkerMemory` 支持按 limit 查询 | 候选输出与调用方状态 |
 | [blur、resize](core.md#查询内存需求) | `blurMemory` 和 `resizeMemory` 按核尺寸或缩放路径给出对齐起点的精确预算 | 输出行填充、重叠时的快照 |
 | [稀疏光流](../tests/test_workspace.cpp) | 支持固定区，尚未统一查询。测试中的容量仅适用于对应参数 | 输出、光流金字塔及点集等 |
 
