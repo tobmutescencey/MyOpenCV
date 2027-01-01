@@ -1,17 +1,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <mycv/imgproc/row_pipeline.hpp>
 #include <random>
 
-static unsigned long long benchmark(mycv::RowBackend backend) {
+static unsigned long long benchmark(mycv::RowBackend backend,
+                                    std::initializer_list<mycv::RowStep> steps) {
     using namespace mycv;
     constexpr Size size{640, 480};
-    const std::initializer_list<RowStep> steps{{RowOp::BgrToGray},
-                                               {RowOp::Gaussian3},
-                                               {RowOp::Binary, 100},
-                                               {RowOp::Erode3},
-                                               {RowOp::Dilate3}};
     Workspace workspace;
     unsigned long long checksum = 0;
     auto sample = [](int, const uint8_t *row, size_t width, void *ctx) {
@@ -39,12 +36,25 @@ static unsigned long long benchmark(mycv::RowBackend backend) {
     const char *name = selected == RowBackend::AVX2   ? "AVX2"
                        : selected == RowBackend::NEON ? "NEON"
                                                       : "Scalar";
-    std::printf("%s %zu B, P50 %.3f ms, P95 %.3f ms, checksum %llu\n", name, workspace.peakBytes(),
-                times[59], times[113], checksum);
+    std::printf("%s %zu B, P50 %.3f ms, P95 %.3f ms, P99 %.3f ms, checksum %llu\n", name,
+                workspace.peakBytes(), times[59], times[113], times[118], checksum);
     return checksum;
 }
 
-int main() {
-    auto scalar = benchmark(mycv::RowBackend::Scalar);
-    return scalar == benchmark(mycv::RowBackend::Auto) ? 0 : 1;
+int main(int argc, char **argv) {
+    using namespace mycv;
+    const std::initializer_list<RowStep> standard{{RowOp::BgrToGray},
+                                                  {RowOp::Gaussian3},
+                                                  {RowOp::Binary, 100},
+                                                  {RowOp::Erode3},
+                                                  {RowOp::Dilate3}};
+    const std::initializer_list<RowStep> sobel{
+        {RowOp::BgrToGray}, {RowOp::SobelX}, {RowOp::Binary, 100}};
+    if (argc > 2 || (argc == 2 && std::strcmp(argv[1], "--sobel") != 0)) {
+        std::fprintf(stderr, "usage: %s [--sobel]\n", argv[0]);
+        return 2;
+    }
+    auto steps = argc == 2 ? sobel : standard;
+    auto scalar = benchmark(RowBackend::Scalar, steps);
+    return scalar == benchmark(RowBackend::Auto, steps) ? 0 : 1;
 }

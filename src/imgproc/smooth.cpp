@@ -1,6 +1,7 @@
 #include "../core/workspace.hpp"
-#include "filter_internal.hpp"
+#include "../core/workspace_layout.hpp"
 #include "detail.hpp"
+#include "filter_internal.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -73,6 +74,28 @@ std::vector<int32_t> gaussianKernelFixed(int n, double sigma) {
 
 } // namespace
 
+static bool wideBlurSum(Size kernel) {
+    return int64_t(kernel.width) * kernel.height > std::numeric_limits<int32_t>::max() / 256;
+}
+
+MemoryRequirement blurMemory(Size size, int type, Size ksize, BorderType border) {
+    MYCV_ASSERT(size.width > 0 && size.height > 0 && type >= 0 && depthOf(type) == DEPTH_8U);
+    MYCV_ASSERT(border == BORDER_REPLICATE || border == BORDER_REFLECT_101);
+    if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
+        throw std::runtime_error("blur: ksize 必须是正的奇数");
+    const int cn = channels(type);
+    MYCV_ASSERT(size.width <= std::numeric_limits<int>::max() / cn);
+    MYCV_ASSERT(int64_t(ksize.width) * ksize.height <= std::numeric_limits<int64_t>::max() / 256);
+    detail::WorkspaceLayout layout;
+    layout.add<int>(size.width, 2); // 移出和移入的列索引
+    const size_t rows = size_t(ksize.height) + 1; // 横向和环形缓存及列和
+    if (wideBlurSum(ksize))
+        layout.add<int64_t>(size.width * cn, rows);
+    else
+        layout.add<int32_t>(size.width * cn, rows);
+    return layout.finish(size.width, size.height, cn);
+}
+
 Mat blur(const Mat &src, Size ksize, BorderType border) {
     Mat dst;
     blur(src, dst, ksize, border);
@@ -85,21 +108,16 @@ void blur(const Mat &input, Mat &dst, Size ksize, BorderType border) {
 }
 
 void blur(const Mat &input, Mat &dst, Size ksize, Workspace &workspace, BorderType border) {
+    MYCV_ASSERT(!input.empty());
+    blurMemory({input.cols, input.rows}, input.type, ksize, border);
     auto pool = WorkspaceAccess::get(workspace);
     const Mat src = detail::readable(input, dst);
-    MYCV_ASSERT(!src.empty());
-    MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
-    if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
-        throw std::runtime_error("blur: ksize 必须是正的奇数");
-
     const int cn = channels(src.type);
-    MYCV_ASSERT(src.cols <= std::numeric_limits<int>::max() / cn);
     const int W = src.cols * cn; // 按"通道像素"算宽度，多通道一视同仁
     const int H = src.rows;
     const int rx = ksize.width / 2;
     const int ry = ksize.height / 2;
     const int64_t area = int64_t(ksize.width) * ksize.height;
-    MYCV_ASSERT(area <= std::numeric_limits<int64_t>::max() / 256);
     dst.create(H, src.cols, src.type);
     std::pmr::vector<int> outgoing(src.cols, pool), incoming(src.cols, pool);
     for (int x = 1; x < src.cols; ++x) {
@@ -137,7 +155,7 @@ void blur(const Mat &input, Mat &dst, Size ksize, Workspace &workspace, BorderTy
         };
         detail::streamRows<Sum>(src, W, ksize.height, ry, 1, border, pool, horizontal, vertical);
     };
-    if (area <= std::numeric_limits<int32_t>::max() / 256)
+    if (!wideBlurSum(ksize))
         run(int32_t{});
     else
         run(int64_t{});

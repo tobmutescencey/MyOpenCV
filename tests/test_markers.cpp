@@ -89,6 +89,15 @@ static void checkQuality() {
     if (all.size() != 2) return;
     CHECK(all[0].quality > .99 && all[1].quality > 0 && all[1].quality < .5);
     MarkerOptions options;
+    const auto req = markerMemory({frame.cols, frame.rows}, options, 1);
+    CHECK(req.workspaceBytes == markerWorkspaceBytes(frame.cols, options));
+    CHECK(req.outputBytes == sizeof(GeometricMarker) && req.bound == MemoryBound::CapacityBound);
+    std::vector<uint8_t> storage(req.workspaceBytes);
+    Workspace ws(storage.data(), storage.size());
+    std::vector<GeometricMarker> limited;
+    limited.reserve(1);
+    CHECK(detectGeometricMarkers(frame, limited, ws, options, 1) == all.size());
+    CHECK(limited.size() == 1 && limited.front().bounds.x == all.front().bounds.x);
     options.minQuality = all[1].quality;
     CHECK(detectGeometricMarkers(frame, options).size() == 2);
     options.minQuality = .5;
@@ -116,6 +125,10 @@ static void checkColor() {
     std::vector<uint8_t> memory(colorMarkerWorkspaceBytes(size, o) + 1);
     Workspace ws(memory.data() + 1, memory.size() - 1);
     std::vector<GeometricMarker> result;
+    auto req = colorMarkerMemory(size, o, 0);
+    CHECK(req.workspaceBytes == memory.size() - 1 && req.outputBytes == 0);
+    CHECK(detectColorMarkers(frame, result, ws, o, 0) == expected.size());
+    CHECK(result.empty() && ws.usedBytes() == 0);
     detectColorMarkers(frame, result, ws, o);
     CHECK(result.size() == 3 && result.size() == expected.size());
     for (size_t i = 0; i < std::min(result.size(), expected.size()); ++i) {

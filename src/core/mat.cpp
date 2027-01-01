@@ -4,6 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <mycv/core/check.hpp>
+#include <mycv/core/image_view.hpp>
 #include <mycv/core/mat.hpp>
 #include <mycv/core/memory.hpp>
 #include <mycv/core/types.hpp>
@@ -26,20 +27,13 @@ Mat &Mat::operator=(Mat &&other) noexcept {
 }
 
 Mat Mat::wrap(int r, int c, int t, void *buffer, size_t capacity, size_t stride) {
-    MYCV_ASSERT(buffer && r > 0 && c > 0 && t >= 0 && elemSize1(t));
-    const size_t unit = elemSize1(t);
-    MYCV_ASSERT(capacity / unit / channels(t) >= size_t(c));
-    const size_t width = size_t(c) * elemSize(t);
-    if (!stride) stride = width;
-    // 最后一行无需尾部填充。用除法检查跨度，避免乘法溢出。
-    MYCV_ASSERT(stride >= width && (capacity - width) / stride >= size_t(r - 1));
-    MYCV_ASSERT(reinterpret_cast<std::uintptr_t>(buffer) % unit == 0 && stride % unit == 0);
+    const auto pixels = ImageView::wrap(r, c, t, buffer, capacity, stride);
     Mat view;
     view.rows = r;
     view.cols = c;
     view.type = t;
-    view.step = stride;
-    view.data = static_cast<uint8_t *>(buffer);
+    view.step = pixels.step;
+    view.data = pixels.data;
     return view;
 }
 

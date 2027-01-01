@@ -26,6 +26,8 @@ void process(const mycv::Mat &bgr, mycv::Mat &gray, mycv::Mat &gx) {
 
 ## imgproc — cvtColor
 
+外部输入只读或输出地址必须固定时，使用[图像视图](core.md#只读与可写图像视图)重载。它支持 BGR 转灰度、BGR 转 HSV 和 `hsvMask`，拒绝输入输出像素重叠。
+
 ```cpp
 Mat cvtColor(const Mat& src, int code);   // COLOR_BGR2GRAY 或 COLOR_BGR2HSV
 ```
@@ -57,7 +59,7 @@ auto wrapped = mycv::hsvMask(bgr, {170, 10, 80, 255, 50, 255});
 
 - `inRange` 接受 1–4 通道的 8 位无符号图。各通道同时满足闭区间时输出 255，其余为 0。边界须为有限数，非整数下限向上取整，上限向下取整。普通区间下限大于上限时没有匹配。
 - `hsvMask` 先检查亮度和饱和度，用整数交叉相乘代替除法。只有 H 允许下限大于上限，示例中对应 [170,179] 与 [0,10] 的并集。S/V 反向或超出范围会抛出异常。
-- 可用 `cvtColor(bgr, hsv, code)`、`inRange(hsv, mask, lower, upper)` 和 `hsvMask(bgr, mask, range)` 复用输出。输入输出重叠时会先复制输入。
+- 可用 `cvtColor(bgr, hsv, code)`、`inRange(hsv, mask, lower, upper)` 和 `hsvMask(bgr, mask, range)` 复用输出。这些 Mat 重载在输入输出重叠时会先复制输入。
 - `RowStep::hsvMask(range)` 只能作为首级，接收 BGR 行并直接输出单通道掩膜，可以继续串联形态学或连通域分析。它使用通用整数内核。行流水线的后端选择仍只影响灰度和 Sobel 内核。
 
 [颜色筛选示例](../samples/hsv_mask.cpp) 生成种子为 17 的 640×480 随机 BGR 图，预热 5 次后测量 60 次。一次桌面 Release 实测，分步转换和筛选的 P50 为 3.153 ms，直接筛选为 2.188 ms。两者均复用输出。直接筛选省去 921,600 B 的 HSV 图。单级逐行模式单独验证了 480 个输出行，固定工作区峰值为 664 B，不含输入及验证用图像。

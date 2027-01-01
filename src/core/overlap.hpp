@@ -4,10 +4,7 @@
 
 namespace mycv::detail {
 // 同一分配中的行区间按地址递增。逐次跳过先结束的行，兼容不同步长和对角线。
-inline bool overlaps(const Mat &a, const Mat &b) {
-    if (a.empty() || b.empty()) return false;
-    // 借用视图可能指向另一个 Mat 的像素，不能只比较 owner。
-    if (a.owner && b.owner && a.owner != b.owner) return false;
+template <class A, class B> inline bool pixelOverlap(const A &a, const B &b) {
     const std::less_equal<const uint8_t *> before;
     const size_t wa = size_t(a.cols) * elemSize(a.type);
     const size_t wb = size_t(b.cols) * elemSize(b.type);
@@ -24,6 +21,13 @@ inline bool overlaps(const Mat &a, const Mat &b) {
             return true;
     }
     return false;
+}
+
+inline bool overlaps(const Mat &a, const Mat &b) {
+    if (a.empty() || b.empty()) return false;
+    // 借用视图可能指向另一个 Mat 的像素，不能只比较 owner。
+    if (a.owner && b.owner && a.owner != b.owner) return false;
+    return pixelOverlap(a, b);
 }
 
 // 交叠时快照，否则保留浅拷贝以延长输入存储的生命周期。

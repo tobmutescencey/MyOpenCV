@@ -1,11 +1,21 @@
-# MyOpenCV 使用与算法指南
+# MyOpenCV 文档索引
 
 [项目首页](../README.md) · [构建与接入](build.md) · [接口索引](#接口索引) · [兼容性](#和-opencv-的差异) · [技术路线](roadmap.md)
+
+## 理解视觉计算基础设施
+
+- **接入设备**。从[借用外部像素](core.md#借用外部像素)开始，确认输入有效期，再用[静态内存规划](core.md#静态内存规划)安排缓冲区。多分支处理可[按读写关系推导生命周期](core.md#从读写关系推导生命周期)。
+- **设计流水线**。先看[算子依赖与执行计划](architecture.md#从算子依赖到执行计划)，再看[流式边界](streaming.md#算子特征与流式边界)与[融合实测](streaming.md#sobel-与二值化融合)。
+- **评估部署**。核对[设备预算](performance.md#如何验证设备预算)、[已有实测与目标平台](platform.md)及[构建选项](build.md#构建选项)。
+- **参与开发**。[技术路线](roadmap.md#下一阶段的开发顺序)列出计划与验收场景，下方接口索引记录现有能力。
 
 ## 选择入口
 
 | 想完成的任务 | 建议阅读顺序 | 可运行入口 |
 |---|---|---|
+| 多个分支共享输入行 | [逐行分发](graph.md#多消费者逐行调度) → [双输入汇合](graph.md#双输入行同步) | [四路输出](../samples/graph_stream.cpp) · [灰度差分](../samples/graph_join.cpp) |
+| 为多个输出规划内存 | [固定节点计算图](graph.md#固定节点计算图) → [生命周期分析](core.md#从读写关系推导生命周期) | [双分支计算图](../samples/image_graph.cpp) |
+| 预先确定处理预算 | [设计原则](architecture.md#长期设计原则) → [需求查询](core.md#查询内存需求) → [作用域回收](core.md#作用域分配) | [融合降采样与滤波](optimizations.md#一段可运行的预算验证) |
 | 用最少代码处理第一张图 | [独立应用示例](build.md#处理第一张图像) → [输出复用](imgproc.md#输出复用与滤波深度) | [输入样图](../data/test_color.ppm) |
 | 在有限内存中处理视频帧 | [借用外部像素](core.md#借用外部像素) → [固定临时内存预算](core.md#固定临时内存预算) | [工作区测试](../tests/test_workspace.cpp) |
 | 从采集端逐行处理图像 | [颜色筛选](imgproc.md#hsv-转换与颜色筛选) → [行流水线](streaming.md) | [sample_row_pipeline](../samples/row_pipeline.cpp) |
@@ -24,7 +34,7 @@
 
 <a id="core--mat"></a>[core — Mat](core.md#core--mat) · <a id="core--types--check--memory"></a>[core — types / check / memory](core.md#core--types--check--memory)
 
-<a id="复用临时缓冲区"></a>[复用临时缓冲区](core.md#复用临时缓冲区) · <a id="借用外部像素"></a>[借用外部像素](core.md#借用外部像素) · <a id="固定临时内存预算"></a>[固定临时内存预算](core.md#固定临时内存预算) · <a id="行流水线"></a>[行流水线](core.md#行流水线) · <a id="标量与-simd-行内核"></a>[标量与 SIMD 行内核](core.md#标量与-simd-行内核)
+<a id="复用临时缓冲区"></a>[复用临时缓冲区](core.md#复用临时缓冲区) · <a id="借用外部像素"></a>[借用外部像素](core.md#借用外部像素) · [只读与可写视图](core.md#只读与可写图像视图) · <a id="固定临时内存预算"></a>[固定临时内存预算](core.md#固定临时内存预算) · <a id="行流水线"></a>[行流水线](core.md#行流水线) · <a id="标量与-simd-行内核"></a>[标量与 SIMD 行内核](core.md#标量与-simd-行内核)
 
 <a id="矩阵基础操作"></a>[矩阵基础操作](core.md#矩阵基础操作) · <a id="矩阵布局与拼接"></a>[矩阵布局与拼接](core.md#矩阵布局与拼接) · <a id="逐元素运算"></a>[逐元素运算](core.md#逐元素运算) · <a id="通道与统计"></a>[通道与统计](core.md#通道与统计) · <a id="数学函数"></a>[数学函数](core.md#数学函数) · <a id="方程求解与矩阵分解"></a>[方程求解与矩阵分解](core.md#方程求解与矩阵分解) · <a id="矩阵乘法"></a>[矩阵乘法](core.md#矩阵乘法) · <a id="学习笔记现代矩阵乘法常用算法与实现"></a>[学习笔记：现代矩阵乘法常用算法与实现](core.md#学习笔记现代矩阵乘法常用算法与实现)
 
@@ -89,6 +99,8 @@
 | 模块 | 已实现接口 | 当前支持范围 |
 | --- | --- | --- |
 | 核心类型与内存 | 类型编码、几何类型、`MYCV_ASSERT`、`makeBuffer` | 64 字节对齐分配 |
+| [存储与预算](core.md) | `ConstImageView`、`ImageView`、`Workspace`、`MemoryPlan`、`BufferSchedule` | 外部像素借用、临时分配与静态布局 |
+| [计算图](graph.md) | `GraphStep`、`ImageGraphPlan`、`ImageGraphStream` | 固定节点、整帧输出、逐行分支与饱和减法汇合 |
 | 矩阵与转换 | `Mat`、`create`、`clone`、`roi`、`convertTo`、`saturate_cast` | 同尺寸同类型复用内存，ROI 共享存储，七种深度互转 |
 | 逐元素运算 | `add`、`subtract`、`multiply`、`divide`、`absdiff`、`addWeighted` | 七种深度，逐通道运算，支持原地写入和重叠 ROI |
 | 统计 | `sum`、`mean`、`minMaxLoc`、`norm` | 逐通道统计、极值位置及范数 |

@@ -35,6 +35,8 @@ void convolve2D(const Mat &input, Mat &dst, const Mat &kernel, Point anchor = {-
                 int ddepth = -1, BorderType border = BORDER_REFLECT_101);
 
 // 方框均值滤波，ksize 必须是正的奇数
+MemoryRequirement blurMemory(Size size, int type, Size ksize,
+                             BorderType border = BORDER_REFLECT_101);
 Mat blur(const Mat &src, Size ksize, BorderType border = BORDER_REFLECT_101);
 void blur(const Mat &input, Mat &dst, Size ksize, BorderType border = BORDER_REFLECT_101);
 void blur(const Mat &input, Mat &dst, Size ksize, Workspace &workspace,

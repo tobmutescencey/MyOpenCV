@@ -2,6 +2,8 @@
 
 [项目首页](../../README.md) · [文档索引](../guide.md) · [资源预算](../performance.md) · [复跑条件](#条件与复跑)
 
+先按[设备预算与基准记录规范](../performance.md#如何验证设备预算)确认统计范围。下表汇总已完成的实验，平台与版本以各报告为准。逐行融合的工作区、延迟与数值对照见 [Sobel 与二值化融合](../streaming.md#sobel-与二值化融合)。
+
 | 需要验证的内容 | 报告与数据 |
 |---|---|
 | 帧级延迟、初始化、失锁与重捕获 | [感知流水线](perception.md) · [纹理跟踪](texture.md) |
@@ -648,7 +650,7 @@ GCC 15.2 Release，开启内存统计，OpenMP、OpenBLAS 和 MKL 各限单线�
 
 ## 同行同分峰的区间上界
 
-[区间示例](../architecture.md#同分平台上的区间表示) · [候选容量](peak-runs-capacity.csv) · [堆峰值实验](memory.md#同分角点区间) · [计时原始数据](peak-runs-time.csv)
+[区间示例](../optimizations.md#同分平台上的区间表示) · [候选容量](peak-runs-capacity.csv) · [堆峰值实验](memory.md#同分角点区间) · [计时原始数据](peak-runs-time.csv)
 
 ### 为什么可以按区间截断
 

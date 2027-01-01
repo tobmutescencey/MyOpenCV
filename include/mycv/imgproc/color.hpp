@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mycv/core/image_view.hpp>
 #include <mycv/core/mat.hpp>
 
 namespace mycv {
@@ -8,6 +9,9 @@ enum ColorCode { COLOR_BGR2GRAY = 6, COLOR_BGR2HSV = 40 };
 // 输入 U8C3。灰度输出 U8C1，HSV 输出 U8C3，H 为 0..179，S/V 为 0..255。
 Mat cvtColor(const Mat &src, int code);
 void cvtColor(const Mat &input, Mat &dst, int code);
+
+// 视图输出须已匹配尺寸和类型，输入输出有效像素不得交叠。不会重绑定或创建快照。
+void cvtColor(ConstImageView src, ImageView dst, int code);
 
 // U8C3 灰度世界白平衡。任一通道均值为零时保持原图。
 Mat grayWorld(const Mat &bgr);
@@ -43,4 +47,6 @@ Mat hsvMask(const Mat &bgr, HsvRange range);
 Mat hsvMask(const Mat &bgr, HsvRange range, HsvLighting lighting);
 void hsvMask(const Mat &bgr, Mat &dst, HsvRange range, HsvLighting lighting);
 void hsvMask(const Mat &bgr, Mat &dst, HsvRange range);
+// 与 cvtColor 的视图重载采用相同的输出约束。
+void hsvMask(ConstImageView src, ImageView dst, HsvRange range, HsvLighting lighting = {});
 } // namespace mycv

@@ -1,5 +1,6 @@
 #include "../core/overlap.hpp"
 #include "../core/workspace.hpp"
+#include "../core/workspace_layout.hpp"
 #include "../imgproc/gray.hpp"
 #include "../imgproc/row_pipeline.hpp"
 #include "flow_internal.hpp"
@@ -155,6 +156,16 @@ static void reduceLevel(const Mat &input, Mat &dst, std::pmr::memory_resource *p
             out[i] = (r[0][i] + 4 * r[1][i] + 6 * r[2][i] + 4 * r[3][i] + r[4][i] + 128) >> 8;
     };
     detail::streamRows<int>(src, width, 5, 2, 2, BORDER_REFLECT_101, pool, horizontal, vertical);
+}
+
+MemoryRequirement pyrDownGrayMemory(Size size) {
+    MYCV_ASSERT(size.width > 0 && size.height > 0);
+    const size_t w = size.width, cols = half(size.width), rows = half(size.height);
+    detail::WorkspaceLayout layout;
+    layout.add<uint8_t>(w);
+    layout.add<int>(cols, 5); // 横向采样索引
+    layout.add<int>(cols, 5); // 横向和环形缓存
+    return layout.finish(cols, rows, 1);
 }
 
 void pyrDownGray(const Mat &bgr, Mat &dst, Workspace &workspace) {

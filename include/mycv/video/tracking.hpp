@@ -10,6 +10,7 @@ void pyrDown(const Mat &src, Mat &dst);
 
 // U8C3 BGR 输入，逐像素等价于 pyrDown(cvtColor(bgr, COLOR_BGR2GRAY))。
 // 灰度中间结果只保留一行。支持原地调用及跨帧工作空间复用。
+MemoryRequirement pyrDownGrayMemory(Size size);
 Mat pyrDownGray(const Mat &bgr);
 void pyrDownGray(const Mat &bgr, Mat &dst);
 void pyrDownGray(const Mat &bgr, Mat &dst, Workspace &workspace);

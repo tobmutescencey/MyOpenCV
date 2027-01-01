@@ -4,7 +4,9 @@
 
 namespace mycv::detail {
 // 每次交织读取八个 BGR 像素，先扩成 16 位，再用 32 位累加和舍入右移。
-inline int grayNeon(const uint8_t *src, uint8_t *dst, int width) {
+template <bool Binary = false>
+inline int grayNeon(const uint8_t *src, uint8_t *dst, int width, uint8_t threshold = 0,
+                    bool inverse = false) {
     int x = 0;
     for (; width - x >= 8; x += 8, src += 24) {
         auto rgb = vld3_u8(src);
@@ -16,7 +18,12 @@ inline int grayNeon(const uint8_t *src, uint8_t *dst, int width) {
         };
         auto lo = half(vget_low_u16(b), vget_low_u16(g), vget_low_u16(r));
         auto hi = half(vget_high_u16(b), vget_high_u16(g), vget_high_u16(r));
-        vst1_u8(dst + x, vmovn_u16(vcombine_u16(lo, hi)));
+        auto bytes = vmovn_u16(vcombine_u16(lo, hi));
+        if constexpr (Binary) {
+            bytes = vcgt_u8(bytes, vdup_n_u8(threshold));
+            if (inverse) bytes = vmvn_u8(bytes);
+        }
+        vst1_u8(dst + x, bytes);
     }
     return x;
 }

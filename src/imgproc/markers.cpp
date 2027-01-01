@@ -1,10 +1,11 @@
 #include "../core/workspace.hpp"
+#include "component_memory.hpp"
 #include "hsv.hpp"
+#include <algorithm>
+#include <cmath>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/components.hpp>
 #include <mycv/imgproc/markers.hpp>
-#include <algorithm>
-#include <cmath>
 
 namespace mycv {
 namespace {
@@ -38,8 +39,8 @@ void classify(const ComponentStats &r, void *context) {
     auto &collector = *static_cast<MarkerCollector *>(context);
     if (auto filter = collector.filter) {
         int w = r.bounds.width, h = r.bounds.height;
-        if (r.pixels > filter->maxPixels ||
-            std::max(w, h) > filter->maxAspect * std::min(w, h)) return;
+        if (r.pixels > filter->maxPixels || std::max(w, h) > filter->maxAspect * std::min(w, h))
+            return;
     }
     double n = double(r.pixels), spread = r.spread, anisotropy = r.anisotropy;
     double h3 = r.h3, h4 = r.h4;
@@ -55,12 +56,12 @@ void classify(const ComponentStats &r, void *context) {
         deviation = std::max({std::abs(spread - .159155) / .003, h3 / .007, h4 / .004});
     } else if (spread < .18) {
         shape = MarkerShape::Square;
-        deviation = std::max({std::abs(spread - 1. / 6) / .005, h3 / .008,
-                              std::abs(h4 - 1. / 60) / .005});
+        deviation =
+            std::max({std::abs(spread - 1. / 6) / .005, h3 / .008, std::abs(h4 - 1. / 60) / .005});
     } else {
         shape = MarkerShape::Triangle;
-        deviation = std::max({std::abs(spread - .19245) / .009, std::abs(h3 - .06754) / .015,
-                              h4 / .012});
+        deviation =
+            std::max({std::abs(spread - .19245) / .009, std::abs(h3 - .06754) / .015, h4 / .012});
     }
     if (deviation >= 1) return;
     if (collector.filter && collector.filter->shape && shape != *collector.filter->shape) return;
@@ -71,15 +72,21 @@ void classify(const ComponentStats &r, void *context) {
         return;
     }
     GeometricMarker marker{shape, r.bounds, {float(r.cx), float(r.cy)}, r.pixels, quality};
-    if (collector.used < collector.out.size()) collector.out[collector.used] = marker;
-    else collector.out.push_back(marker);
+    if (collector.used < collector.out.size())
+        collector.out[collector.used] = marker;
+    else
+        collector.out.push_back(marker);
     ++collector.used;
 }
 } // namespace
 
-size_t markerWorkspaceBytes(int width) {
-    return markerWorkspaceBytes(width, {});
+MemoryRequirement markerMemory(Size size, const MarkerOptions &options, size_t limit) {
+    auto components = componentOptions(options);
+    return detail::componentResults<GeometricMarker>(
+        size, components, componentWorkspaceBytes(size.width, components), limit);
 }
+
+size_t markerWorkspaceBytes(int width) { return markerWorkspaceBytes(width, {}); }
 
 size_t markerWorkspaceBytes(int width, const MarkerOptions &options) {
     return componentWorkspaceBytes(width, componentOptions(options));
@@ -91,7 +98,7 @@ void detectGeometricMarkers(const Mat &gray, std::vector<GeometricMarker> &out,
 }
 
 size_t detectGeometricMarkers(const Mat &gray, std::vector<GeometricMarker> &out,
-                            Workspace &workspace, const MarkerOptions &options, size_t limit) {
+                              Workspace &workspace, const MarkerOptions &options, size_t limit) {
     MarkerCollector collector{out, options.minQuality, nullptr, limit};
     scanComponents(gray, workspace, classify, &collector, componentOptions(options));
     out.resize(std::min(limit, collector.used));
@@ -105,19 +112,29 @@ std::vector<GeometricMarker> detectGeometricMarkers(const Mat &gray, const Marke
     return out;
 }
 
-size_t colorMarkerWorkspaceBytes(Size size, const ColorMarkerOptions &options) {
-    size_t bytes = componentStreamWorkspaceBytes(size, colorComponents(options));
+static size_t colorWorkspace(Size size, const ComponentOptions &components) {
+    size_t bytes = componentStreamWorkspaceBytes(size, components);
     MYCV_ASSERT(bytes <= std::numeric_limits<size_t>::max() - size_t(size.width));
     return bytes + size.width;
 }
 
-void detectColorMarkers(const Mat &bgr, std::vector<GeometricMarker> &out,
-                        Workspace &workspace, const ColorMarkerOptions &options) {
+size_t colorMarkerWorkspaceBytes(Size size, const ColorMarkerOptions &options) {
+    return colorWorkspace(size, colorComponents(options));
+}
+
+MemoryRequirement colorMarkerMemory(Size size, const ColorMarkerOptions &options, size_t limit) {
+    auto components = colorComponents(options);
+    return detail::componentResults<GeometricMarker>(size, components,
+                                                     colorWorkspace(size, components), limit);
+}
+
+void detectColorMarkers(const Mat &bgr, std::vector<GeometricMarker> &out, Workspace &workspace,
+                        const ColorMarkerOptions &options) {
     detectColorMarkers(bgr, out, workspace, options, std::numeric_limits<size_t>::max());
 }
 
-size_t detectColorMarkers(const Mat &bgr, std::vector<GeometricMarker> &out,
-                        Workspace &workspace, const ColorMarkerOptions &options, size_t limit) {
+size_t detectColorMarkers(const Mat &bgr, std::vector<GeometricMarker> &out, Workspace &workspace,
+                          const ColorMarkerOptions &options, size_t limit) {
     MYCV_ASSERT(!bgr.empty() && bgr.type == U8C3);
     MarkerCollector collector{out, options.minQuality, &options, limit};
     auto components = colorComponents(options);

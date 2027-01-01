@@ -94,6 +94,12 @@ cmake --build build --target gray
 
 [构建与测试指南](#编译与测试)列出了内存统计和基准命令。[专项内存报告](benchmarks/memory.md)对比 VGA、720p 和 1080p 下的 Mat 缓冲区与 C++ 动态分配峰值，覆盖常用算子、光流和视频防抖。
 
+## 嵌入式裁剪边界
+
+当前可关闭 `MYCV_GUI`、`MYCV_FFMPEG`、`MYCV_OPENMP` 和 `MYCV_BUILD_COMPARE_TESTS` 验证无窗口、无 OpenCV 对照的调用路径。用 `MYCV_SIMD` 切换手写 SIMD。实际选项以上表及 [CMake 配置](../CMakeLists.txt)为准。
+
+规划中的桌面、嵌入式 Linux、MCU 三种构建配置将分别面向完整开发、设备验证和最小算子子集。MCU 需要进一步核查动态分配、异常、线程、双精度与标准库依赖。目前没有统一的 `MYCV_PROFILE_MCU` 或 `MYCV_ENABLE_HEAP=OFF` 开关。固定 Workspace 的容量限制只覆盖接入它的申请，不能据此承诺整个程序无堆分配。
+
 ## 编译与测试
 
 ```bash
@@ -119,7 +125,7 @@ ctest --test-dir build/stats -R test_memory_stats -V
 
 [统计测试](../tests/test_memory_stats.cpp)检查 ROI 生命周期与输出复用，并报告防抖预热后的分配次数、存活字节和峰值。随后逐帧重置峰值，分列输入、跨帧状态、输出与工作空间。Mat 计数只含 makeBuffer 请求的像素字节，不含临时向量、控制块、分配器开销和外部库。测试末尾单独报告角点候选和网格的向量容量。
 
-启用 `MYCV_MEMORY_STATS` 后，可额外构建 `bench_memory`，测量 Mat、容器和工作空间共同占用的 C++ 动态内存。该程序只在自身进程中替换分配函数，无需 OpenCV。详见[内存报告和复跑命令](benchmarks/memory.md)。
+普通构建可直接运行[逐帧分配测试](performance.md#逐帧分配验收)。启用 `MYCV_MEMORY_STATS` 后，可额外构建 `bench_memory`，测量 Mat、容器和工作空间共同占用的 C++ 动态内存。该程序只在自身进程中替换分配函数，无需 OpenCV。详见[内存报告和复跑命令](benchmarks/memory.md)。
 
 综合对照基准 `bench` 需要 OpenCV，建议使用独立构建目录。
 

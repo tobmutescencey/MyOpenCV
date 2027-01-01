@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 #include <mycv/core/mat.hpp>
 #include <mycv/core/workspace.hpp>
 #include <vector>
@@ -29,6 +30,10 @@ struct ComponentStats {
     double spread, anisotropy, h3, h4;
 };
 
+// outputBytes 为保留结果的有效字节上界，不含 vector 自身及额外容量。
+MemoryRequirement componentMemory(Size size, const ComponentOptions &options = {},
+                                  std::size_t limit = std::numeric_limits<std::size_t>::max());
+MemoryRequirement componentStreamMemory(Size size, const ComponentOptions &options = {});
 std::size_t componentWorkspaceBytes(int width, const ComponentOptions &options = {});
 
 // U8C1，按分量结束顺序同步回调。引用仅在回调期间有效，禁止重入同一工作区。
@@ -62,6 +67,10 @@ class ComponentStream {
     bool stopped_ = false, busy_ = false;
 };
 
+// 保留最先结束的至多 limit 个分量，返回通过筛选的总数（含未写入的分量）。
+std::size_t analyzeComponents(const Mat &gray, std::vector<ComponentStats> &out,
+                              Workspace &workspace, const ComponentOptions &options,
+                              std::size_t limit);
 void analyzeComponents(const Mat &gray, std::vector<ComponentStats> &out, Workspace &workspace,
                        const ComponentOptions &options = {});
 std::vector<ComponentStats> analyzeComponents(const Mat &gray,

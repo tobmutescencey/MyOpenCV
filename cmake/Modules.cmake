@@ -16,6 +16,9 @@ target_sources(mycv PRIVATE
   src/core/linalg.cpp
 )
 
+# graph
+target_sources(mycv PRIVATE src/graph/image_graph.cpp)
+
 # imgproc
 target_sources(mycv PRIVATE
   src/imgproc/color.cpp

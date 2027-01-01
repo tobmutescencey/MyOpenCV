@@ -54,7 +54,56 @@ static auto key(const ComponentStats &s) {
     return std::make_tuple(b.x, b.y, b.width, b.height, s.pixels, s.touchesBorder);
 }
 
+static void checkMemoryBounds() {
+    constexpr Size size{9, 7};
+    ComponentOptions opts;
+    for (int connectivity : {4, 8}) {
+        opts.connectivity = connectivity;
+        auto mask = Mat::zeros(size.height, size.width, U8C1);
+        for (int y = 0; y < mask.rows; ++y)
+            for (int x = 0; x < mask.cols; ++x)
+                mask.ptr(y)[x] = connectivity == 4 ? (x + y) % 2 == 0 : !(x % 2 || y % 2);
+        const auto all = analyzeComponents(mask, opts);
+        const auto req = componentMemory(size, opts);
+        CHECK(req.bound == MemoryBound::UpperBound);
+        CHECK(all.size() == (connectivity == 4 ? 32u : 20u));
+        CHECK(req.outputBytes == all.size() * sizeof(ComponentStats));
+        std::vector<uint8_t> memory(req.workspaceBytes + 1);
+        Workspace ws(memory.data() + 1, req.workspaceBytes);
+        for (size_t limit : {size_t(0), size_t(3), all.size(), all.size() + 1}) {
+            auto capped = componentMemory(size, opts, limit);
+            CHECK(capped.bound == MemoryBound::CapacityBound);
+            CHECK(capped.workspaceBytes == req.workspaceBytes);
+            std::vector<ComponentStats> out;
+            out.reserve(capped.outputBytes / sizeof(ComponentStats));
+            const auto capacity = out.capacity();
+            CHECK(analyzeComponents(mask, out, ws, opts, limit) == all.size());
+            CHECK(out.size() == std::min(limit, all.size()) && out.capacity() == capacity);
+            CHECK(ws.usedBytes() == 0 && ws.peakBytes() <= req.workspaceBytes);
+            for (size_t i = 0; i < out.size(); ++i)
+                CHECK(key(out[i]) == key(all[i]));
+            CHECK(analyzeComponents(mask, out, ws, opts, 0) == all.size() && out.empty());
+        }
+    }
+    opts.localRadius = 3;
+    auto stream = componentStreamMemory(size, opts);
+    CHECK(stream.workspaceBytes == componentStreamWorkspaceBytes(size, opts));
+    CHECK(stream.outputBytes == 0 && stream.bound == MemoryBound::UpperBound);
+    opts.excludeBorder = true;
+    opts.minPixels = 4;
+    CHECK(componentMemory(size, opts).outputBytes == 8 * sizeof(ComponentStats));
+    CHECK(componentMemory({1, 2}, opts).outputBytes == 0);
+    opts.requiredPixel = {1, 1};
+    CHECK(componentMemory(size, opts).outputBytes == sizeof(ComponentStats));
+    opts.requiredPixel = {0, 1};
+    CHECK(componentMemory(size, opts).outputBytes == 0);
+    opts.requiredPixel = {9, 1};
+    CHECK_THROWS(componentMemory(size, opts));
+    CHECK_THROWS(componentMemory({9, 0}));
+}
+
 int main() {
+    checkMemoryBounds();
     std::mt19937 rng(71);
     for (int connectivity : {4, 8}) {
         ComponentOptions options;
@@ -76,6 +125,8 @@ int main() {
                 analyzeComponents(mask, actual, ws, options);
                 CHECK(ws.allocations() == 0 && ws.peakBytes() < buffer.size());
                 CHECK(actual.size() == expected.size());
+                CHECK(actual.size() * sizeof(ComponentStats) <=
+                      componentMemory({w, h}, options).outputBytes);
                 auto less = [](const auto &a, const auto &b) { return key(a) < key(b); };
                 std::sort(actual.begin(), actual.end(), less);
                 std::sort(expected.begin(), expected.end(), less);

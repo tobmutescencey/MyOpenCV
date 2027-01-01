@@ -90,6 +90,27 @@ void hsvMaskRow(const uint8_t *src, uint8_t *mask, int width, const HsvRange &ra
 }
 } // namespace detail
 
+static void checkColorViews(ConstImageView src, ImageView dst, int outputType) {
+    MYCV_ASSERT(src.type == U8C3 && dst.type == outputType);
+    MYCV_ASSERT(src.rows == dst.rows && src.cols == dst.cols);
+    MYCV_ASSERT(!detail::pixelOverlap(src, dst));
+}
+
+static void convertRows(ConstImageView src, ImageView dst, int code) {
+    detail::parallelRows(dst, [&](int y) {
+        if (code == COLOR_BGR2GRAY)
+            detail::grayRow(src.ptr(y), dst.ptr(y), src.cols);
+        else
+            hsvRow(src.ptr(y), dst.ptr(y), src.cols);
+    });
+}
+
+void cvtColor(ConstImageView src, ImageView dst, int code) {
+    MYCV_ASSERT(code == COLOR_BGR2GRAY || code == COLOR_BGR2HSV);
+    checkColorViews(src, dst, code == COLOR_BGR2GRAY ? U8C1 : U8C3);
+    convertRows(src, dst, code);
+}
+
 Mat cvtColor(const Mat &src, int code) {
     Mat dst;
     cvtColor(src, dst, code);
@@ -101,12 +122,7 @@ void cvtColor(const Mat &input, Mat &dst, int code) {
     MYCV_ASSERT(!input.empty() && input.type == U8C3);
     const Mat src = detail::readable(input, dst);
     dst.create(src.rows, src.cols, code == COLOR_BGR2GRAY ? U8C1 : U8C3);
-    detail::parallelRows(dst, [&](int y) {
-        if (code == COLOR_BGR2GRAY)
-            detail::grayRow(src.ptr(y), dst.ptr(y), src.cols);
-        else
-            hsvRow(src.ptr(y), dst.ptr(y), src.cols);
-    });
+    convertRows(ConstImageView(src), ImageView(dst), code);
 }
 
 Mat grayWorld(const Mat &bgr) {
@@ -215,6 +231,11 @@ HsvRange adaptHsvRange(const Mat &bgr, HsvRange range, double quantile) {
     return range;
 }
 
+static void maskRows(ConstImageView src, ImageView dst, HsvRange range, HsvLighting lighting) {
+    detail::parallelRows(
+        dst, [&](int y) { detail::hsvMaskRow(src.ptr(y), dst.ptr(y), src.cols, range, lighting); });
+}
+
 Mat hsvMask(const Mat &bgr, HsvRange range) { return hsvMask(bgr, range, {}); }
 
 Mat hsvMask(const Mat &bgr, HsvRange range, HsvLighting lighting) {
@@ -230,7 +251,12 @@ void hsvMask(const Mat &input, Mat &dst, HsvRange range, HsvLighting lighting) {
     detail::validateHsvRange(range, lighting);
     const Mat src = detail::readable(input, dst);
     dst.create(src.rows, src.cols, U8C1);
-    detail::parallelRows(
-        dst, [&](int y) { detail::hsvMaskRow(src.ptr(y), dst.ptr(y), src.cols, range, lighting); });
+    maskRows(ConstImageView(src), ImageView(dst), range, lighting);
+}
+
+void hsvMask(ConstImageView src, ImageView dst, HsvRange range, HsvLighting lighting) {
+    detail::validateHsvRange(range, lighting);
+    checkColorViews(src, dst, U8C1);
+    maskRows(src, dst, range, lighting);
 }
 } // namespace mycv

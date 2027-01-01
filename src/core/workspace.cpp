@@ -1,6 +1,7 @@
 #include <mycv/core/workspace.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <stdexcept>
 
 namespace mycv {
@@ -24,14 +25,39 @@ std::size_t Workspace::reservedBytes() const noexcept {
     return total;
 }
 
+Workspace::Scope::Scope(Workspace &ws)
+    : workspace_(ws), previous_(ws.scope_), mark_(ws.used_) {
+    if (!ws.fixed_ || ws.active_) throw std::logic_error("Workspace: need idle fixed arena");
+    ws.scope_ = this;
+}
+
+Workspace::Scope::~Scope() {
+    if (workspace_.scope_ != this) std::terminate();
+    workspace_.used_ = mark_;
+    workspace_.scope_ = previous_;
+}
+
+void *Workspace::Scope::allocate(std::size_t bytes, std::size_t alignment) {
+    if (workspace_.scope_ != this) throw std::logic_error("Workspace: inactive scope");
+    if (!bytes || !alignment || (alignment & (alignment - 1)))
+        throw std::invalid_argument("Workspace: invalid size or alignment");
+    return workspace_.allocateFixed(bytes, alignment);
+}
+
+void *Workspace::allocateFixed(std::size_t bytes, std::size_t alignment) {
+    auto remaining = capacity_ - used_;
+    if (!remaining || bytes > remaining) throw std::bad_alloc();
+    void *ptr = buffer_ + used_;
+    if (!std::align(alignment, bytes, ptr, remaining)) throw std::bad_alloc();
+    used_ = capacity_ - remaining + bytes;
+    peak_ = std::max(peak_, used_);
+    return ptr;
+}
+
 void *Workspace::do_allocate(std::size_t bytes, std::size_t alignment) {
     if (fixed_) {
-        auto remaining = capacity_ - used_;
-        if (!remaining) throw std::bad_alloc();
-        void *ptr = buffer_ + used_;
-        if (!std::align(alignment, bytes, ptr, remaining)) throw std::bad_alloc();
-        used_ = capacity_ - remaining + bytes;
-        peak_ = std::max(peak_, used_);
+        if (scope_) throw std::logic_error("Workspace: raw scope is active");
+        auto ptr = allocateFixed(bytes, alignment);
         ++active_;
         return ptr;
     }

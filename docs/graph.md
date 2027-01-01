@@ -1,0 +1,108 @@
+# 计算图与执行方式
+
+[文档索引](guide.md) · [架构设计](architecture.md) · [内存管理](core.md) · [流式处理](streaming.md)
+
+先确定下游需要保留多久的结果，再选择执行接口。同一张图可以有多种执行方式，工作区预算需按实际接口查询。
+
+| 下游需求 | 执行接口 | 示例 |
+|---|---|---|
+| 保留完整输出图，或包含降采样 | `run` | [检查缓冲区布局](#固定节点计算图) |
+| 只消费一条线性链的输出行 | `makeStream` | [生成逐行流水线](#从计算图生成逐行流水线) |
+| 同时读取多个分支或中间节点 | `makeGraphStream` | [四路输出](#多消费者逐行调度) |
+| 两条同尺寸灰度分支按行相减 | `makeGraphStream` | [双输入行同步](#双输入行同步) |
+
+## 固定节点计算图
+
+[ImageGraphPlan](../include/mycv/graph/image_graph.hpp) 在构造时完成形状检查、消费者计数、融合判断和缓冲区布局。支持一个 BGR 输入、多个灰度输出，可将符合条件的连续步骤编译为逐行流水线。节点数在编译期确定，尺寸与预算在构造时指定。以下示例同时保留平滑前后的二值掩膜。
+
+```cpp
+#include <mycv/graph/image_graph.hpp>
+
+using namespace mycv;
+using Step = GraphStep;
+const std::array steps{Step::pyrDownGray(), Step::blur(0, {5, 5}),
+                       Step::binary(1, 127), Step::binary(0, 127)};
+alignas(64) std::byte arena[8192];
+const ImageGraphPlan graph(Size{128, 72}, steps, {2, 3}, sizeof arena);
+// 逐帧调用 graph.run(bgr, arena, sizeof arena)，读取结果数组的第 2、3 项。
+```
+
+- `gray()` 和 `pyrDownGray()` 直接读取外部 U8C3 输入。`blur(i, kernel)` 为方框滤波，`binary(i, t)` 为严格大于阈值时输出 255 的二值化。另有 `gaussian3(i)`、`erode3(i)` 和 `dilate3(i)`，分别对应 3×3 高斯和矩形核腐蚀、膨胀。非输入节点只能引用编号更小的节点，输出均为 U8C1。
+- `gray()` 只供一个二值化节点读取且没有被列入输出时，复用灰度阈值行内核。此时 `graph.fused(i)` 对被消除的灰度节点返回 true，该节点不再占用整帧存储。要求保留灰度图或增加第二个消费者都会阻止这条融合规则。
+- `graph.layout()` 的前 N 项为图像，后 N 项为工作区。构造时可省略预算上限，先查询 `bytes()` 和 `alignment()`。构造时给定预算不足或运行时容量不足会抛出 `std::bad_alloc`。运行时还会检查输入规格、首地址对齐和输入跨度与计划存储是否分离。
+- `run` 返回按节点编号排列的 Mat 数组，未请求的项为空。输出借用 Arena，下一次复用前须消费完毕。长期保留需要独立复制。计划不包含外部输入、对象、线程栈或运行时开销。只执行声明顺序，不自动重排行与图块，也不删除未被使用的分支。
+
+[可运行示例](../samples/image_graph.cpp)在桌面 Release 上使用 6,912 B，按 4 B 对齐。第 2 步同时存活的原灰度、平滑图和第一张掩膜各占 2,304 B。本例先为图像分配偏移，再把工作区放到可复用的位置，达到这三张图的同时存活下界。[手填读写关系的示例](core.md#从读写关系推导生命周期)优先安排工作区，同一计算需要 7,296 B。差异来自首次适配的条目顺序，其他图的布局未必达到下界。
+
+```bash
+cmake --build build/headless --target sample_image_graph test_image_graph -j4
+./build/headless/sample_image_graph
+(cd build/headless && ctest -R '^test_image_graph$' --output-on-failure)
+```
+
+## 从计算图生成逐行流水线
+
+图按声明顺序查找连续的同尺寸链。灰度、二值化、3×3 高斯、腐蚀和膨胀可以组合。链中含有邻域步骤时，规划器将它交给 [RowPipeline](streaming.md#执行计划与内存预算)。独立的灰度与二值化组合仍使用直接融合内核。
+
+若当前结果被多个节点读取、被列为输出，或下一步没有直接读取它，流式段在此结束。方框滤波和降采样使用独立的整帧接口。后续同尺寸步骤可以形成新段。例如降采样后接高斯与阈值，图保留降采样结果，高斯与阈值只缓存半分辨率的行。
+
+```cpp
+using namespace mycv;
+using Step = GraphStep;
+const std::array steps{Step::gray(), Step::gaussian3(0), Step::binary(1, 100),
+                       Step::erode3(2), Step::dilate3(3)};
+const ImageGraphPlan graph(Size{640, 480}, steps, {4});
+auto rows = graph.rowPlan(4);
+```
+
+- `streamsAt(i)` 表示节点 i 是流式段的末节点。`rowPlan(i)` 查询该段的行数、延迟和工作区。段内省去独立整图存储的节点满足 `fused(i)`。行内核实际合并的步骤数另见 `rows.fusedSteps`。
+- `graph.run` 保留指定的完整输出。上述五步图在桌面构建中需要 311,783 B，其中最终掩膜 307,200 B，行工作区上界 4,583 B。前四步都无需独立的整帧中间图。
+- `graph.canStream()` 为真表示一段覆盖全图。此时可以用 `graph.makeStream(work, visit, context)` 取得可跨帧重置的流水线，直接提交输入行、同步消费输出行。仅需按 `rows.workspaceBytes` 准备滤波工作区。构造图时的可选预算限制针对 `run`，只需行回调时省略该参数并单独检查行预算。
+
+[逐行示例](../samples/row_pipeline.cpp)把输出直接送给连通域分析。包含输入行和下游工作区后，计划使用 32,379 B。以上容量均不含图对象、栈和回调额外存储。[计算图测试](../tests/test_image_graph.cpp)对照分步结果，覆盖短图、带填充的输入、跨帧重置、分支和保留输出。
+
+## 多消费者逐行调度
+
+[多路示例](../samples/graph_stream.cpp)在一帧内输出平滑灰度、腐蚀、亮区掩膜和膨胀四路结果。灰度转换和高斯只计算一次。阈值 110 的掩膜也只计算一次，供两个形态学分支同步读取。
+
+```text
+BGR → Gray → Smooth ┬─→ Binary(110) ┬─→ Erode3
+                    │               └─→ Dilate3
+                    └─→ Binary(180)
+```
+
+`canStreamGraph()` 适用于所有节点均可逐行执行的图，包括分支、指定中间输出和纯逐像素链。当前支持灰度、固定阈值、3×3 高斯以及 3×3 腐蚀与膨胀。分叉后的两路同尺寸灰度行可通过饱和减法汇合。遇到方框滤波或降采样时，仍可用 `run` 执行整帧与流式段混合的计划。
+
+1. 调用 `graph.streamPlan()` 查询段数、工作区上界和各节点的累计延迟。所有段同时存活，工作区上界为各段预算与汇合等待缓存之和。延迟沿每条输入路径累加，不叠加兄弟分支的延迟。
+2. 用 `graph.makeGraphStream(work, visit, context)` 创建执行器。它独占工作区直到析构。回调签名为 `void visit(size_t node, int y, const uint8_t* row, size_t width, void* context)`。只回调构造图时指定的输出节点。
+3. 调用 `pushRow` 或 `pushRows`。上游先交付本节点输出，再依次把该行送入直接消费者。所有同步读取完成后才复用上游行。下游可以保存自己的历史行。回调不得保留行指针或重入执行器。
+4. 输入到齐后调用 `finish()`。各段按拓扑顺序排空，确保下游能收到上游的最后几行。每个输出独立从行号 0 递增，不保证不同分支的同一行同时交付。下一帧或回调异常后先调用 `reset()`。
+
+640×480 的桌面 Release 实测中，五段的工作区上界为 7,219 B，实际峰值为 7,184 B。Smooth 和亮区掩膜延迟 1 行，两条形态学分支延迟 2 行，每路输出 480 行。示例预留 8,192 B 工作区，图对象 1,296 B、执行器对象 1,912 B、输入行 1,920 B 另计。同步调用栈随分支深度增长。若改用 `run` 保留四张完整输出，同图布局需 1,537,951 B。两种模式的输出存储要求不同。
+
+```bash
+cmake --build build/headless --target sample_graph_stream test_graph_stream -j4
+./build/headless/sample_graph_stream
+(cd build/headless && ctest -R '^test_graph_stream$' --output-on-failure)
+```
+
+[回归测试](../tests/test_graph_stream.cpp)将四路输出与整帧分步结果逐像素对照，覆盖非连续输入、逐行覆写、短图、帧尾、回调失败、重置和固定区不足。测试用的结果图在计数区间外准备。
+
+## 双输入行同步
+
+[差分示例](../samples/graph_join.cpp)用原灰度减去平滑结果，保留局部亮于周围的部分。整帧和逐行执行均按 `max(0, left - right)` 计算 U8C1 输出。两个输入必须来自已声明的同尺寸节点。
+
+```cpp
+using Step = mycv::GraphStep;
+const std::array steps{Step::gray(), Step::gaussian3(0), Step::subtract(0, 1)};
+const mycv::ImageGraphPlan graph(mycv::Size{640, 480}, steps, {2});
+const auto plan = graph.streamPlan();  // delayRows[2] 和 waitingRows[2] 均为 1
+```
+
+先到的行复制到工作区环形缓存的 `y % waitingRows[i]` 槽。另一侧同一行到达后，结果直接写回该槽，供下游同步读取。设两路累计延迟为 a、b，汇合延迟为 D = max(a, b)。
+
+- 常规推送时，先调度的分支可能多交付一行，最多需 |a − b| + 1 个槽。帧尾逐段排空时，一路可能先交付全部剩余行，最多需 D 个槽。即使两路延迟相同，也要考虑帧尾。
+- 一般取两者较大值，槽数最多为图高。若一路直接进入另一路所在的单输入段，调度器先执行该段，再提交直连行，只需 max(1, |a − b|) 个槽，同样以图高为限。两路引用同一节点时只需一个槽。
+- 每槽占图宽个字节。固定图和宽度后，等待缓存有与图高无关的上界。
+
+构建并运行 `sample_graph_join`。640×480 桌面示例中，等待行占 640 B，已计入工作区上界 3,262 B，实测峰值 3,248 B。输入行 1,920 B、图对象 664 B、执行器对象 976 B、回调状态和调用栈另计。示例逐行累加像素，未保存输出图。用 `run` 保留整帧结果时，图布局需要 921,600 B。

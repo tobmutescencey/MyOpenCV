@@ -66,6 +66,36 @@ void smoothInto(const mycv::Mat& gray, uint8_t* buffer, size_t bytes,
 - 视图的 `owner` 为空。浅拷贝和 ROI 都借用同一块存储，调用方须保证在所有使用结束前该地址持续有效。释放视图不会释放外部像素。如需独立保存，用 `clone()`。
 - `create()` 同形同类型时复用外部存储，尺寸或类型变化时转为新分配的自有矩阵。需要写回指定地址时，请事先匹配输出规格。输入输出交叠可能需要额外快照。
 
+### 只读与可写图像视图
+
+[image_view.hpp](../include/mycv/core/image_view.hpp) 提供两种不持有像素的固定布局视图。需要复用设备地址时，用视图约束输出规格。需要自动创建输出或共享所有权时，用 `Mat`。
+
+| 类型 | 像素权限与生命周期 |
+|---|---|
+| `Mat` | 自有存储可以共享所有权。通过 `wrap` 借用时由外部提供者负责 |
+| `ImageView` | 借用可写像素。复制视图只复制布局与地址。即使视图对象本身是 const，仍可写像素 |
+| `ConstImageView` | 借用只读像素。行访问和 ROI 保持只读，可从可写视图隐式转换 |
+
+```cpp
+#include <mycv/imgproc/color.hpp>
+
+void grayInto(const uint8_t* camera, size_t bytes, size_t stride,
+              uint8_t* output, size_t capacity) {
+    auto src = mycv::ConstImageView::wrap(480, 640, mycv::U8C3, camera, bytes, stride);
+    auto dst = mycv::ImageView::wrap(480, 640, mycv::U8C1, output, capacity);
+    mycv::cvtColor(src, dst, mycv::COLOR_BGR2GRAY);
+}
+```
+
+- `wrap` 与 `Mat::wrap` 共用容量和对齐检查。`rowBytes()` 返回每行有效字节数，`spanBytes()` 从首个有效字节计到末行有效数据结束，包含行间空隙。ROI 保留原始步长。
+- 对已有矩阵使用 `ConstImageView(src)` 或 `ImageView(dst)`。只读矩阵只能构造只读视图。视图不增加 owner 引用计数，不能直接借用临时矩阵。可先从具名矩阵构造视图，再调用视图的 `roi()`。
+- 当前 `cvtColor` 和 `hsvMask` 的视图重载在写入前检查尺寸、类型和逐行像素交叠。不匹配或交叠时抛出 `std::runtime_error`，不重新分配输出或创建快照。同行相邻且有效像素不交叠的 ROI 可以共用同一分配。
+- [RowPipeline::pushRows](streaming.md#执行计划与内存预算) 可接收完整视图或分批输入。[回归测试](../tests/test_image_view.cpp)覆盖访问权限、行填充、交叠与分批处理。
+
+以摄像头双缓冲为例，设备完成写入后，应用才能把当前缓冲交给 CPU。直到最后一个消费者读完，应用才能把它归还给采集队列。保留 ROI 也会延长这段时间。DMA 同步与缓存一致性由设备适配层处理，`Mat::wrap` 只描述像素布局。
+
+验收时分别覆盖不连续 ROI、带填充输出、部分重叠、完全原地和输出尺寸变化。只有算子能证明最后一次读取早于覆盖，才能承诺原地执行不需要快照。
+
 ### 固定临时内存预算
 
 以下示例适用于 1280×720 的 U8C1 图像，5×5 方框滤波需要 40,960 字节临时空间。
@@ -83,7 +113,108 @@ auto peak = work.peakBytes();
 - 在两次调用之间执行 `release()` 可清零统计并释放动态缓存，固定模式保留绑定。复制构造总是创建空动态空间，赋值等同于对目标执行 `release()`。两者均不共享外部内存。
 - 预算仅覆盖接入工作空间的临时向量。输出 Mat、重叠输入快照、图像金字塔和普通容器仍可分配。参见[容量计算和堆分配实测](benchmarks/memory.md#固定容量工作空间)。
 
+### 查询内存需求
+
+[MemoryRequirement](../include/mycv/core/workspace.hpp) 描述空固定工作区的 `workspaceBytes`、起始地址对齐 `alignment`、输出像素或结果元素的有效字节数 `outputBytes` 和额外跨帧状态 `persistentBytes`。输入、行填充、对象头、重叠快照、调用方容器与回调内的分配另计。固定区外的堆申请需[单独测量](benchmarks/memory.md)。
+
+| 查询 | 预算性质 | 使用条件 |
+|---|---|---|
+| `blurMemory({w, h}, type, ksize)` | Exact | 两张宽为 w 的 int 索引表，加上每通道一行列和与核高度行横向和。核面积超过 8,388,607 时累加从 32 位升到 64 位 |
+| `resizeMemory(srcSize, type, dstSize)` | Exact | U8C1 或 U8C3 双线性缩放。宽高同时精确减半时为 0 B，否则按目标宽高分别存储索引与两项权重 |
+| `pyrDownGrayMemory({w, h})` | Exact | 非空 U8C3，起点按 int 对齐。灰度行向上对齐后，加上两组各 5 × ⌈w/2⌉ 个 int。输出为 ⌈w/2⌉ × ⌈h/2⌉ 字节 |
+| `planRowPipeline(size, steps).memoryRequirement()` | UpperBound | 包含最坏起始填充，任意字节地址可用。对象存活期间独占工作区，回调借用输出行 |
+| `componentStreamMemory(size, options)` | UpperBound | 含扫描器和局部阈值行缓存。结果经回调交付，输出为 0 B |
+| `componentMemory`、`markerMemory`、`colorMarkerMemory` | UpperBound 或 CapacityBound | 工作区含最坏起始填充。输出按分量数上界与可选 limit 的较小值计算，见[候选容量](streaming.md#候选容量与截断) |
+
+Exact 在指定对齐下少一字节即不足。UpperBound 少一字节也可能成功。CapacityBound 要求查询和执行使用相同的结果数量限制。已有的 `componentStreamWorkspaceBytes` 等查询仍可使用。[完整预算示例](optimizations.md#一段可运行的预算验证)展示了如何在调用前检查容量。
+
+### 作用域分配
+
+固定 Workspace 提供线性分配。进入 Scope 自动记录当前位置，退出时回退，异常展开也适用。使用原始字节时由调用方负责对象构造与析构。
+
+```cpp
+alignas(64) std::byte storage[1024];
+mycv::Workspace ws(storage, sizeof storage);
+{
+    mycv::Workspace::Scope frame(ws);
+    auto* row = frame.allocate(640, 64);
+    {
+        mycv::Workspace::Scope stage(ws);
+        auto* temp = stage.allocate(256, 64);
+        // 在这里使用 row 和 temp
+    }
+    // temp 已失效，row 仍有效，ws.usedBytes() 为 640
+}
+// ws.usedBytes() 为 0，ws.peakBytes() 为 896
+```
+
+Scope 必须按构造逆序销毁，工作区与底层存储须活得更久。只有最内层能分配。动态模式、与活跃 PMR 容器混用或从外层分配会抛出 `std::logic_error`。字节数须为正，对齐须为非零的二次幂，否则抛出 `std::invalid_argument`。容量不足抛出 `std::bad_alloc`，保留先前分配。需要在作用域内调用使用 Workspace 的算子时，给算子独立的工作区。
+
+### 静态内存规划
+
+[MemoryPlan](../include/mycv/core/memory_plan.hpp) 在运行算子前计算一组缓冲区的偏移。N 在编译期确定，尺寸可以在运行时查询。每个区间用左闭右开形式 [begin, end) 表示。只有在前一块完成最后一次访问后，下一块才能复用它的位置。回调、跨帧状态和仍持有内存的对象都要计入生命周期。
+
+以 128×72 BGR 降采样后接 5×5 方框滤波为例。第 0 步和第 1 步各用一份临时区，中间灰度图贯穿两步。
+
+```cpp
+using namespace mycv;
+auto down = pyrDownGrayMemory({128, 72});
+auto filter = blurMemory({64, 36}, U8C1, {5, 5});
+MemoryPlan<3> plan({BufferLifetime::scratch(down, 0, 1),
+                    BufferLifetime::scratch(filter, 1, 2),
+                    BufferLifetime{down.outputBytes, 1, 0, 2}});
+```
+
+| 条目 | 生命周期 | 字节数 | 偏移 |
+|---|---|---:|---:|
+| 降采样工作区 | [0, 1) | 2,688 | 0 |
+| 滤波工作区 | [1, 2) | 2,048 | 0 |
+| 中间图 | [0, 2) | 2,304 | 2,688 |
+
+本机 int 占 4 B。三块分别存放需要 7,040 B，复用后为 4,992 B。原始输入和最终输出单独提供。[运行示例与测试](../tests/test_memory_plan.cpp) 用 Scope 按 `plan.alignment()` 分配 `plan.bytes()` 字节，再用 `plan.workspace(i, base, capacity)` 取得固定工作区，或用 `plan.address(i, base, capacity)` 绑定外部图像。零字节条目返回空地址。起始地址须按计划对齐，容量不足抛出 `std::bad_alloc`。
+
+规划器按声明顺序选择最低的可用对齐偏移，耗时 O(N²)，元数据 O(N)，正常规划无需堆分配。声明顺序会影响空隙，布局不保证全局最小。规划器不调度执行，也不检查运行时的访问顺序。调用方须保证底层存储有效、按声明的生命周期使用各块。对象、规划元数据、栈和未显式登记的存储另计。
+
+### 从读写关系推导生命周期
+
+已知各步的输入和输出时，可以用 [BufferSchedule](../include/mycv/core/buffer_schedule.hpp) 代替手填区间。按执行顺序调用 `step(读取编号, 新建缓冲区)`，每个编号只写一次，所有读取都必须在写入之后。工作区通常只在本步存活。每遇到一个消费者，规划器就把相应区间的结束位置延长至该步结束。
+
+```cpp
+using namespace mycv;
+auto down = pyrDownGrayMemory({128, 72});
+auto filter = blurMemory({64, 36}, U8C1, {5, 5});
+enum Buffer { DownWork, BlurWork, Gray, Count };
+BufferSchedule<Count> schedule;
+schedule.step({}, {BufferWrite::scratch(DownWork, down), {Gray, down.outputBytes}});
+schedule.step({Gray}, {BufferWrite::scratch(BlurWork, filter)});
+auto plan = schedule.compile();
+```
+
+这段代码生成与上一节相同的布局。`plan.lifetime(Gray)` 返回区间 [0, 2)。`scratch` 只登记临时工作区。图像条目应填写实际存储跨度和对齐要求，带填充的图像不能直接用有效像素数代替跨度。
+
+[双分支示例](../samples/buffer_schedule.cpp)进一步将平滑图和两张输出掩膜纳入计划。第 2 步对平滑图做阈值处理，第 3 步还要读取原灰度图。因此原灰度图必须保留到第 3 步结束。调用 `compile({SmoothMask, RawMask})` 把两张掩膜保留到所有步骤完成后，等价于第 4 步同时读取两者。
+
+| 缓冲区 | 自动推导区间 | 字节数 | 字节偏移 |
+|---|---|---:|---:|
+| 降采样工作区 | [0, 1) | 2,688 | 0 |
+| 方框滤波工作区 | [1, 2) | 2,048 | 0 |
+| 原灰度图 | [0, 4) | 2,304 | 2,688 |
+| 平滑图 | [1, 3) | 2,304 | 4,992 |
+| 平滑分支掩膜 | [2, 5) | 2,304 | 0 |
+| 原灰度分支掩膜 | [3, 5) | 2,304 | 4,992 |
+
+本机六块分别存放需要 13,952 B。计划占用 7,296 B，示例实际预留 8,192 B。原始输入、校验用参考图、计划对象和栈另计。从仓库根目录复测：
+
+```bash
+cmake --build build/headless --target sample_buffer_schedule
+./build/headless/sample_buffer_schedule
+```
+
+`compile` 生成内存布局，调用方仍须按所登记的顺序同步执行。编号从 0 到 N−1，按编号顺序首次适配。重复写入、先读后写、漏登记或越界编号会被拒绝。未列出的回调读取、异步任务和跨帧引用无法自动推断。需要在计划外继续使用的结果必须显式保留，并在复用 Arena 前消费完毕。
+
 ### 行流水线
+
+[RowRing](../src/imgproc/row_ring.hpp) 是内部非持有视图，将非负逻辑行 i 映射到槽 i mod K。每行宽度按元素计，调用方管理存储与覆盖时机。零槽视图用于无需历史行的路径，不能读取槽位。滤波存储的是横向计算结果，[流式连通域](streaming.md#逐行输入与帧尾处理)存储的是历史输入像素，两者共用槽位映射。
 
 内部 [streamRows](../src/imgproc/row_pipeline.hpp) 将按行计算拆为两个同步回调。第一个回调读一行输入并写入环形缓存，第二个回调在窗口完整时写一行输出。调度器负责纵向边界映射和行复用，横向边界、累加精度及舍入由算子决定。
 

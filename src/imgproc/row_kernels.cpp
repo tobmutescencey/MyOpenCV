@@ -40,7 +40,9 @@ __attribute__((target("avx2"))) inline __m256i gray8(const uint8_t *src) {
 }
 
 // 两个 AVX2 行内核都返回第一个尚未处理的列号，剩余部分共用标量路径。
-__attribute__((target("avx2"))) int grayAvx2(const uint8_t *src, uint8_t *dst, int width) {
+template <bool Binary = false>
+__attribute__((target("avx2"))) int grayAvx2(const uint8_t *src, uint8_t *dst, int width,
+                                             uint8_t threshold = 0, bool inverse = false) {
     int x = 0;
     for (; width - x >= 16; x += 16, src += 48) {
         // packs 分两半压缩，4 像素一组的顺序为 0, 2, 1, 3，交换中间两组。
@@ -48,6 +50,12 @@ __attribute__((target("avx2"))) int grayAvx2(const uint8_t *src, uint8_t *dst, i
         words = _mm256_permute4x64_epi64(words, _MM_SHUFFLE(3, 1, 2, 0));
         auto bytes =
             _mm_packus_epi16(_mm256_castsi256_si128(words), _mm256_extracti128_si256(words, 1));
+        if constexpr (Binary) {
+            // 无符号饱和减的结果为零，当且仅当灰度值不大于阈值。
+            auto diff = _mm_subs_epu8(bytes, _mm_set1_epi8(static_cast<char>(threshold)));
+            auto le = _mm_cmpeq_epi8(diff, _mm_setzero_si128());
+            bytes = _mm_xor_si128(le, _mm_set1_epi8(inverse ? 0 : -1));
+        }
         _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + x), bytes);
     }
     return x;
@@ -125,6 +133,19 @@ void grayRow(const uint8_t *src, uint8_t *dst, int width, [[maybe_unused]] bool 
     if (accelerated && width >= 8) first = grayNeon(src, dst, width);
 #endif
     grayRowScalar(src + std::size_t(first) * 3, dst + first, width - first);
+}
+
+void grayThresholdRow(const uint8_t *src, uint8_t *dst, int width,
+                      [[maybe_unused]] bool accelerated, uint8_t threshold, bool inverse) {
+    int first = 0;
+#ifdef MYCV_HAVE_AVX2
+    if (accelerated && width >= 16) first = grayAvx2<true>(src, dst, width, threshold, inverse);
+#elif defined(MYCV_HAVE_NEON)
+    if (accelerated && width >= 8) first = grayNeon<true>(src, dst, width, threshold, inverse);
+#endif
+    src += std::size_t(first) * 3;
+    for (int x = first; x < width; ++x, src += 3)
+        dst[x] = ((grayPixel(src) > threshold) != inverse) ? 255 : 0;
 }
 
 namespace {

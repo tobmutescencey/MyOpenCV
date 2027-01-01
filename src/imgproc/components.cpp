@@ -1,4 +1,6 @@
 #include "../core/workspace.hpp"
+#include "component_memory.hpp"
+#include "row_ring.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -183,7 +185,8 @@ template <class R> size_t requiredBytes(int width, const ComponentOptions &optio
     return base + extra;
 }
 
-int ringRows(Size size, int radius) { return radius ? std::min(size.height, 2 * radius + 1) : 0; }
+// 当前行可在 push 内直接读取，只保存跨调用存活的历史行。
+int ringRows(Size size, int radius) { return std::min(size.height - 1, 2 * radius); }
 
 struct StreamCall {
     bool &busy;
@@ -305,10 +308,6 @@ template <class R> struct Scanner {
                 emit(regions[i], size, options, visit, context);
     }
 
-    uint8_t *slot(int y) {
-        return ring.data() + size_t(y % ringRows(size, options.localRadius)) * size.width;
-    }
-
     // 局部模式下在输出中心行之后立即移除离开窗口的行，下一次写入才能覆盖该槽位。
     template <class RowAt> void flush(int received, RowAt rowAt) {
         int r = options.localRadius;
@@ -335,9 +334,13 @@ template <class R> struct Scanner {
             process(row, y, 1);
             return;
         }
-        auto stored = slot(y);
-        std::memcpy(stored, row, size.width);
-        addLocal(stored, y, [&](int index) { return slot(index); });
+        detail::RowRing<uint8_t> history(ring.data(), ring.size(), size.width,
+                                         ringRows(size, options.localRadius));
+        // y 与 y-2r 共用一槽，先扣除离开窗口的行，再写入。末行会排空窗口。
+        addLocal(row, y, [&](int index) -> const uint8_t * {
+            return index == y ? row : history.slot(index);
+        });
+        if (y + 1 < size.height) std::memcpy(history.slot(y), row, size.width);
     }
 };
 
@@ -364,6 +367,15 @@ void scan(const Mat &gray, Workspace &workspace, ComponentVisitor visit, void *c
 size_t componentWorkspaceBytes(int width, const ComponentOptions &options) {
     return dispatch(options.mode,
                     [&](auto r) { return requiredBytes<decltype(r)>(width, options); });
+}
+
+MemoryRequirement componentMemory(Size size, const ComponentOptions &options, size_t limit) {
+    const auto bytes = componentWorkspaceBytes(size.width, options);
+    return detail::componentResults<ComponentStats>(size, options, bytes, limit);
+}
+
+MemoryRequirement componentStreamMemory(Size size, const ComponentOptions &options) {
+    return {componentStreamWorkspaceBytes(size, options), 0, 0, 1, MemoryBound::UpperBound};
 }
 
 void scanComponents(const Mat &gray, Workspace &workspace, ComponentVisitor visit, void *context,
@@ -440,22 +452,29 @@ void ComponentStream::reset() {
 
 void analyzeComponents(const Mat &gray, std::vector<ComponentStats> &out, Workspace &workspace,
                        const ComponentOptions &options) {
+    analyzeComponents(gray, out, workspace, options, std::numeric_limits<size_t>::max());
+}
+
+size_t analyzeComponents(const Mat &gray, std::vector<ComponentStats> &out, Workspace &workspace,
+                         const ComponentOptions &options, size_t limit) {
     struct Collector {
         std::vector<ComponentStats> &out;
-        size_t used = 0;
-    } collector{out};
+        size_t limit, used = 0;
+    } collector{out, limit};
     scanComponents(
         gray, workspace,
         [](const ComponentStats &stats, void *context) {
             auto &c = *static_cast<Collector *>(context);
-            if (c.used < c.out.size())
-                c.out[c.used] = stats;
+            const size_t index = c.used++;
+            if (index >= c.limit) return;
+            if (index < c.out.size())
+                c.out[index] = stats;
             else
                 c.out.push_back(stats);
-            ++c.used;
         },
         &collector, options);
-    out.resize(collector.used);
+    out.resize(std::min(limit, collector.used));
+    return collector.used;
 }
 
 std::vector<ComponentStats> analyzeComponents(const Mat &gray, const ComponentOptions &options) {

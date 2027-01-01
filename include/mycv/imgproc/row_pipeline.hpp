@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <initializer_list>
+#include <mycv/core/image_view.hpp>
 #include <mycv/core/types.hpp>
 #include <mycv/core/workspace.hpp>
 #include <mycv/imgproc/color.hpp>
@@ -32,6 +33,26 @@ enum class RowOp {
     Custom,
     HsvMask
 };
+
+enum class AccessPattern { Pixelwise, Neighborhood, CustomRow };
+struct Halo {
+    std::size_t top = 0, bottom = 0, left = 0, right = 0;
+};
+
+// 仅描述 RowOp 的行接口。原地能力指可直接改写当前工作行，不授权改写外部输入。
+struct OperatorTraits {
+    AccessPattern access;
+    Halo halo;
+    int inputType;
+    bool supportsInplace;
+    bool canFuseThreshold;
+    int outputType = U8C1;
+    bool supportsStreaming = true;
+    bool requiresFullFrame = false;
+    bool requiresSecondPass = false;
+};
+OperatorTraits rowOperatorTraits(RowOp op);
+
 using RowTransform = void (*)(int y, uint8_t *row, std::size_t width, void *context);
 
 struct RowStep {
@@ -55,6 +76,16 @@ struct RowStep {
     }
 };
 
+// 借用一段连续步骤，仅需在查询或构造期间有效。
+struct RowStepRange {
+    RowStepRange(const RowStep *data, std::size_t count) : data(data), count(count) {}
+    const RowStep *data;
+    std::size_t count;
+    const RowStep *begin() const { return data; }
+    const RowStep *end() const { return data + count; }
+    std::size_t size() const { return count; }
+};
+
 // 每行同步输出 U8C1，y 从 0 开始。回调返回后行指针失效。
 using RowVisitor = void (*)(int y, const uint8_t *row, std::size_t width, void *context);
 struct RowPipelinePlan {
@@ -64,10 +95,18 @@ struct RowPipelinePlan {
     std::size_t delayRows = 0; // 邻域算子的累计延迟
     std::size_t bufferedRows = 0; // 内部单通道像素行数
     std::size_t workspaceBytes = 0; // 含执行表和最坏对齐填充
+    Halo halo{}; // 同分辨率内置步骤累计的邻域范围
+    bool hasCustom = false; // 自定义步骤可读取整行，不能据 halo 推断其水平范围
+    std::size_t fusedSteps = 0; // 被合并的步骤数
+    // 输出行借用内部存储，回调自行保留的结果另计。
+    MemoryRequirement memoryRequirement() const noexcept {
+        return {workspaceBytes, 0, 0, 1, MemoryBound::UpperBound};
+    }
 };
 
 RowPipelinePlan planRowPipeline(Size size, std::initializer_list<RowStep> steps,
                                 RowPipelineOptions options = {});
+RowPipelinePlan planRowPipeline(Size size, RowStepRange steps, RowPipelineOptions options = {});
 std::size_t rowPipelineWorkspaceBytes(Size size, std::initializer_list<RowStep> steps);
 
 // 首步为 BgrToGray 或 HsvMask 时输入 U8C3，否则输入 U8C1。工作区在对象生存期内独占。
@@ -76,11 +115,15 @@ class RowPipeline {
   public:
     RowPipeline(Size size, std::initializer_list<RowStep> steps, Workspace &workspace,
                 RowVisitor visit, void *context = nullptr, RowPipelineOptions options = {});
+    RowPipeline(Size size, RowStepRange steps, Workspace &workspace, RowVisitor visit,
+                void *context = nullptr, RowPipelineOptions options = {});
     RowPipeline(const RowPipeline &) = delete;
     RowPipeline &operator=(const RowPipeline &) = delete;
     const RowPipelinePlan &plan() const noexcept { return plan_; }
     const RowPipelineStats &stats() const noexcept { return stats_; }
     void pushRow(const uint8_t *row, std::size_t bytes);
+    // 同步提交连续若干行，可带填充。总行数到齐后仍需显式 finish()。
+    void pushRows(ConstImageView rows);
     void finish();
     void reset();
 
@@ -101,15 +144,13 @@ class RowPipeline {
         uint8_t threshold = 0;
         bool binary = false, inverse = false;
     };
-    friend RowPipelinePlan planRowPipeline(Size, std::initializer_list<RowStep>,
-                                           RowPipelineOptions);
-    static RowPipelinePlan compile(Size size, std::initializer_list<RowStep> steps,
-                                   std::pmr::vector<Stage> *output);
+    friend RowPipelinePlan planRowPipeline(Size, RowStepRange, RowPipelineOptions);
+    static RowPipelinePlan compile(Size size, RowStepRange steps, std::pmr::vector<Stage> *output);
     Size size_;
     RowPipelinePlan plan_;
     std::pmr::vector<Stage> stages_;
     std::pmr::vector<uint8_t> buffer_;
-    uint8_t *current_ = nullptr, *extra_ = nullptr;
+    uint8_t *current_ = nullptr;
     RowVisitor visit_;
     void *context_;
     RowPipelineStats stats_;

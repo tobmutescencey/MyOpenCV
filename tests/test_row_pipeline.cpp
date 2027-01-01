@@ -88,8 +88,102 @@ static void check(Size size, std::initializer_list<RowStep> steps, int delay) {
     }
 }
 
+static void checkBorrowedPipeline() {
+    const std::initializer_list<RowStep> steps{{RowOp::BgrToGray}, {RowOp::Gaussian3},
+                                               {RowOp::Binary, 100}, {RowOp::Erode3},
+                                               {RowOp::Dilate3}};
+    for (int w : {1, 17, 640}) {
+        const auto req = planRowPipeline({w, 1}, steps).memoryRequirement();
+        CHECK(req.bound == MemoryBound::UpperBound && req.outputBytes == 0);
+        std::vector<uint8_t> scratch(req.workspaceBytes);
+        Workspace ws(scratch.data(), scratch.size());
+        for (int h : {1, 2, 37, 480}) {
+            CHECK(rowPipelineWorkspaceBytes({w, h}, steps) == req.workspaceBytes);
+            const size_t stride = (w + 2) * 3 + 7;
+            std::vector<uint8_t> pixels(stride * h, 0xa5);
+            auto src = Mat::wrap(h, w + 2, U8C3, pixels.data(), pixels.size(), stride)
+                           .roi({1, 0, w, h});
+            CHECK(src.data == pixels.data() + 3);
+            Output out{Mat::zeros(h, w, U8C1)};
+            RowPipeline pipe({w, h}, steps, ws, collect, &out);
+            CHECK(throwsAs<std::logic_error>([&] { Workspace::Scope invalid(ws); }));
+            for (int frame = 0; frame < 2; ++frame) {
+                auto input = makeRandomBGR(h, w, 42 + frame);
+                for (int y = 0; y < h; ++y)
+                    std::memcpy(src.ptr(y), input.ptr(y), 3 * w);
+                const auto original = pixels;
+                auto expected = reference(input, steps);
+                pipe.reset();
+                out.next = 0;
+                for (int y = 0; y < h; ++y) {
+                    pipe.pushRow(src.ptr(y), 3 * w);
+                    CHECK(out.next == std::max(0, y - 2));
+                }
+                pipe.finish();
+                CHECK(out.next == h && pixels == original);
+                CHECK(norm(expected, out.image, NORM_INF) == 0);
+                CHECK(ws.usedBytes() == ws.peakBytes() && ws.peakBytes() <= req.workspaceBytes);
+            }
+        }
+        CHECK(ws.usedBytes() == 0 && ws.allocations() == 0);
+    }
+}
+
+static void checkTraits() {
+    using Op = RowOp;
+    for (auto op : {Op::Gaussian3, Op::SobelX, Op::SobelY, Op::Erode3, Op::Dilate3}) {
+        const auto t = rowOperatorTraits(op);
+        CHECK(t.access == AccessPattern::Neighborhood && t.canFuseThreshold);
+        CHECK(t.halo.top == 1 && t.halo.bottom == 1 && t.halo.left == 1 && t.halo.right == 1);
+        CHECK(t.inputType == U8C1 && t.outputType == U8C1 && !t.supportsInplace);
+        CHECK(t.supportsStreaming && !t.requiresFullFrame && !t.requiresSecondPass);
+    }
+    CHECK(rowOperatorTraits(Op::BgrToGray).inputType == U8C3);
+    CHECK(rowOperatorTraits(Op::Binary).supportsInplace);
+    CHECK(!rowOperatorTraits(Op::HsvMask).canFuseThreshold);
+    CHECK_THROWS(rowOperatorTraits(static_cast<Op>(-1)));
+    auto custom = RowStep::custom([](int, uint8_t *, size_t, void *) {});
+    auto plan = planRowPipeline({13, 7}, {{Op::BgrToGray}, custom, {Op::Binary}});
+    CHECK(plan.hasCustom && plan.stages == 3 && plan.fusedSteps == 0);
+    CHECK(plan.bufferedRows == 1 && plan.delayRows == 0);
+    check({13, 7}, {{Op::BgrToGray}, custom, {Op::Binary}}, 0);
+}
+
+static void checkGrayThreshold() {
+    using Op = RowOp;
+    // 全部灰阶、随机彩色像素、未对齐行首与 SIMD 尾部。
+    constexpr int width = 513;
+    auto bgr = makeRandomBGR(1, width + 1, 76).roi({1, 0, width, 1});
+    for (int x = 0; x < 256; ++x)
+        std::memset(bgr.ptr(0) + 3 * x, x, 3);
+    const auto gray = cvtColor(bgr, COLOR_BGR2GRAY);
+    const auto bytes = rowPipelineWorkspaceBytes({width, 1}, {{Op::BgrToGray}});
+    std::vector<uint8_t> storage(bytes + 1);
+    Workspace ws(storage.data() + 1, bytes);
+    Output out{Mat::zeros(1, width, U8C1)};
+    for (auto backend : {RowBackend::Scalar, RowBackend::Auto}) {
+        for (int t = 0; t <= 255; ++t) {
+            for (auto op : {Op::Binary, Op::BinaryInv}) {
+                out.next = 0;
+                RowPipeline pipe({width, 1}, {{Op::BgrToGray}, {op, uint8_t(t)}}, ws,
+                                 collect, &out, {backend});
+                CHECK(pipe.plan().stages == 1 && pipe.plan().fusedSteps == 1);
+                CHECK(pipe.plan().workspaceBytes == bytes && pipe.plan().inputRowBytes == 3 * width);
+                pipe.pushRow(bgr.ptr(0), 3 * width);
+                pipe.finish();
+                CHECK(out.next == 1);
+                for (int x = 0; x < width; ++x) {
+                    const bool hit = (gray.ptr(0)[x] > t) != (op == Op::BinaryInv);
+                    CHECK(out.image.ptr(0)[x] == (hit ? 255 : 0));
+                }
+            }
+        }
+    }
+    CHECK(ws.usedBytes() == 0 && ws.allocations() == 0);
+}
+
 static void checkBackends() {
-    for (int width : {1, 7, 8, 9, 10, 15, 16, 17, 18, 31, 32, 33, 65, 641}) {
+    for (int width : {1, 7, 8, 9, 10, 15, 16, 17, 18, 31, 32, 33, 65, 127, 128, 129, 255, 256, 257, 641}) {
         Size size{width, 15};
         auto bgr = makeRandomBGR(size.height, width, width);
         for (auto op : {RowOp::BgrToGray, RowOp::SobelX, RowOp::SobelY}) {
@@ -119,6 +213,18 @@ static void checkBackends() {
                 pipeline.reset();
                 CHECK(pipeline.stats().inputRows == 0 && pipeline.stats().outputRows == 0);
                 CHECK(pipeline.stats().elapsedNs == 0);
+                if (op == RowOp::BgrToGray) continue;
+                const std::initializer_list<RowStep> steps{
+                    {op}, {RowOp::BinaryInv, 100}, {RowOp::Binary, 127}};
+                Workspace fusedSpace;
+                Output fused{Mat::zeros(size.height, width, U8C1)};
+                RowPipeline chain(size, steps, fusedSpace, collect, &fused, {backend});
+                CHECK(chain.plan().stages == 1);
+                for (int y = 0; y < size.height; ++y)
+                    chain.pushRow(src.ptr(y), width);
+                chain.finish();
+                CHECK(fused.next == size.height);
+                CHECK(norm(fused.image, reference(src, steps), NORM_INF) == 0);
             }
         }
     }
@@ -173,13 +279,18 @@ static void checkComponents() {
 }
 
 int main() {
+    checkTraits();
+    checkGrayThreshold();
+    checkBorrowedPipeline();
     checkComponents();
     checkBackends();
     using Op = RowOp;
-    for (int w : {1, 2, 3, 17, 18, 33, 63, 64, 65, 127, 128, 129, 641})
+    for (int w : {1, 2, 3, 17, 18, 33, 63, 64, 65, 127, 128, 129, 130, 255, 256, 257, 641})
         for (int h : {1, 2, 3, 5, 13}) {
             Size size{w, h};
             check(size, {{Op::BgrToGray}}, 0);
+            check(size, {{Op::BgrToGray}, {Op::BinaryInv, 70}, {Op::Binary, 128},
+                         {Op::Gaussian3}}, 1);
             check(size, {RowStep::hsvMask({170, 10, 70, 255, 50, 240})}, 0);
             check(size, {RowStep::hsvMask({170, 10, 100, 255, 80, 255}, {7, 20, 4}), {Op::Erode3}},
                   1);
@@ -187,6 +298,11 @@ int main() {
             check(size, {{Op::BinaryInv, 128}}, 0);
             for (auto op : {Op::Gaussian3, Op::Erode3, Op::Dilate3, Op::SobelX, Op::SobelY})
                 check(size, {{op}}, 1);
+            for (auto op : {Op::SobelX, Op::SobelY}) {
+                check(size, {{op}, {Op::Binary, 0}}, 1);
+                check(size, {{op}, {Op::BinaryInv, 254}}, 1);
+                check(size, {{op}, {Op::Binary, 100}, {Op::BinaryInv, 255}}, 1);
+            }
             check(size, {{Op::Gaussian3}, {Op::SobelY}, {Op::BinaryInv, 32}}, 2);
             check(size,
                   {{Op::BgrToGray},
@@ -201,6 +317,8 @@ int main() {
         {Op::BgrToGray}, {Op::Gaussian3}, {Op::Binary, 100}, {Op::Erode3}, {Op::Dilate3}};
     auto plan = planRowPipeline({640, 480}, example);
     CHECK(plan.stages == 4 && plan.delayRows == 3 && plan.bufferedRows == 7);
+    CHECK(plan.halo.top == 3 && plan.halo.bottom == 3);
+    CHECK(plan.halo.left == 3 && plan.halo.right == 3 && !plan.hasCustom && plan.fusedSteps == 1);
     CHECK(plan.inputRowBytes == 1920 && plan.workspaceBytes < 8 * 640);
     CHECK(planRowPipeline({640, 1}, example).workspaceBytes == plan.workspaceBytes);
     for (int h : {1, 2, 3, 17}) {
@@ -220,7 +338,10 @@ int main() {
               4);
         check(frame, {{Op::SobelX}, {Op::SobelY}, {Op::SobelX}}, 3);
     }
-    CHECK(planRowPipeline({20, 4}, {{Op::SobelX}, {Op::SobelY}}).bufferedRows == 6);
+    CHECK(planRowPipeline({20, 4}, {{Op::SobelX}, {Op::SobelY}}).bufferedRows == 5);
+    const auto fused = planRowPipeline({640, 480}, {{Op::SobelX}, {Op::Binary, 100}});
+    CHECK(fused.stages == 1 && fused.bufferedRows == 3 && fused.delayRows == 1);
+    CHECK(fused.workspaceBytes == rowPipelineWorkspaceBytes({640, 1}, {{Op::SobelX}}));
     CHECK(planRowPipeline({20, 4}, {{Op::Binary}, {Op::BinaryInv}}).stages == 1);
     Workspace ws;
     Size size{2, 1};

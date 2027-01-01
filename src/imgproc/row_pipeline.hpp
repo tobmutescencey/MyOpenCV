@@ -1,4 +1,5 @@
 #pragma once
+#include "row_ring.hpp"
 #include <memory_resource>
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/filter.hpp>
@@ -15,7 +16,7 @@ void streamRows(const Mat &src, size_t width, int height, int anchor, int step, 
     std::pmr::vector<T> rows(pool);
     MYCV_ASSERT(width && size_t(height) <= rows.max_size() / width);
     rows.resize(width * height);
-    auto slot = [&](int64_t i) { return rows.data() + size_t(i % height) * width; };
+    RowRing<T> ring(rows.data(), rows.size(), width, height);
 
     int64_t next = 0;
     for (int y = 0; y <= (src.rows - 1) / step; ++y) {
@@ -23,9 +24,9 @@ void streamRows(const Mat &src, size_t width, int height, int anchor, int step, 
         // 首个窗口填满 height 行，此后每次只补 step 行。
         for (; next < first + height; ++next) {
             int sy = borderInterpolate(next - anchor, src.rows, border);
-            produce(src.ptr(sy), slot(next), next >= height);
+            produce(src.ptr(sy), ring.slot(next), next >= height);
         }
-        consume(y, [&](int j) -> const T * { return slot(first + j); });
+        consume(y, [&](int j) -> const T * { return ring.slot(first + j); });
     }
 }
 } // namespace mycv::detail

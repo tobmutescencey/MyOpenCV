@@ -26,6 +26,9 @@ struct MarkerOptions {
     double minQuality = 0; // 保留 quality >= minQuality 的结果
 };
 
+// limit 与检测接口一致。outputBytes 只计保留的 GeometricMarker 元素。
+MemoryRequirement markerMemory(Size size, const MarkerOptions &options = {},
+                               std::size_t limit = std::numeric_limits<std::size_t>::max());
 // 固定 Workspace 的保守容量，包含起始对齐，不含输出向量。
 std::size_t markerWorkspaceBytes(int width);
 std::size_t markerWorkspaceBytes(int width, const MarkerOptions &options);
@@ -50,6 +53,8 @@ struct ColorMarkerOptions {
 };
 
 // U8C3 BGR，逐行筛选并按 8 连通分类，跳过触边分量。容量不含结果向量。
+MemoryRequirement colorMarkerMemory(Size size, const ColorMarkerOptions &options,
+                                    std::size_t limit = std::numeric_limits<std::size_t>::max());
 std::size_t colorMarkerWorkspaceBytes(Size size, const ColorMarkerOptions &options);
 void detectColorMarkers(const Mat &bgr, std::vector<GeometricMarker> &out, Workspace &workspace,
                         const ColorMarkerOptions &options);

@@ -96,6 +96,15 @@ int main() {
     checkRequiredPixel();
     std::mt19937 rng(12);
     ComponentOptions opt;
+    for (int radius : {1, 2, 4}) {
+        opt.localRadius = radius;
+        const auto base = componentStreamWorkspaceBytes({13, 1}, opt);
+        for (int h = 1; h <= 4 * radius + 3; ++h) {
+            const auto bytes = componentStreamMemory({13, h}, opt).workspaceBytes;
+            CHECK(bytes == base + 13u * std::min(h - 1, 2 * radius));
+            checkStream({13, h}, opt, rng);
+        }
+    }
     opt.threshold = 127;
     for (auto mode : {ComponentMode::Basic, ComponentMode::Centroid, ComponentMode::Geometry,
                       ComponentMode::Full})
