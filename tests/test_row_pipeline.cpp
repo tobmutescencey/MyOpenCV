@@ -89,8 +89,10 @@ static void check(Size size, std::initializer_list<RowStep> steps, int delay) {
 }
 
 static void checkBorrowedPipeline() {
-    const std::initializer_list<RowStep> steps{{RowOp::BgrToGray}, {RowOp::Gaussian3},
-                                               {RowOp::Binary, 100}, {RowOp::Erode3},
+    const std::initializer_list<RowStep> steps{{RowOp::BgrToGray},
+                                               {RowOp::Gaussian3},
+                                               {RowOp::Binary, 100},
+                                               {RowOp::Erode3},
                                                {RowOp::Dilate3}};
     for (int w : {1, 17, 640}) {
         const auto req = planRowPipeline({w, 1}, steps).memoryRequirement();
@@ -101,8 +103,8 @@ static void checkBorrowedPipeline() {
             CHECK(rowPipelineWorkspaceBytes({w, h}, steps) == req.workspaceBytes);
             const size_t stride = (w + 2) * 3 + 7;
             std::vector<uint8_t> pixels(stride * h, 0xa5);
-            auto src = Mat::wrap(h, w + 2, U8C3, pixels.data(), pixels.size(), stride)
-                           .roi({1, 0, w, h});
+            auto src =
+                Mat::wrap(h, w + 2, U8C3, pixels.data(), pixels.size(), stride).roi({1, 0, w, h});
             CHECK(src.data == pixels.data() + 3);
             Output out{Mat::zeros(h, w, U8C1)};
             RowPipeline pipe({w, h}, steps, ws, collect, &out);
@@ -165,10 +167,11 @@ static void checkGrayThreshold() {
         for (int t = 0; t <= 255; ++t) {
             for (auto op : {Op::Binary, Op::BinaryInv}) {
                 out.next = 0;
-                RowPipeline pipe({width, 1}, {{Op::BgrToGray}, {op, uint8_t(t)}}, ws,
-                                 collect, &out, {backend});
+                RowPipeline pipe({width, 1}, {{Op::BgrToGray}, {op, uint8_t(t)}}, ws, collect, &out,
+                                 {backend});
                 CHECK(pipe.plan().stages == 1 && pipe.plan().fusedSteps == 1);
-                CHECK(pipe.plan().workspaceBytes == bytes && pipe.plan().inputRowBytes == 3 * width);
+                CHECK(pipe.plan().workspaceBytes == bytes &&
+                      pipe.plan().inputRowBytes == 3 * width);
                 pipe.pushRow(bgr.ptr(0), 3 * width);
                 pipe.finish();
                 CHECK(out.next == 1);
@@ -183,7 +186,8 @@ static void checkGrayThreshold() {
 }
 
 static void checkBackends() {
-    for (int width : {1, 7, 8, 9, 10, 15, 16, 17, 18, 31, 32, 33, 65, 127, 128, 129, 255, 256, 257, 641}) {
+    for (int width :
+         {1, 7, 8, 9, 10, 15, 16, 17, 18, 31, 32, 33, 65, 127, 128, 129, 255, 256, 257, 641}) {
         Size size{width, 15};
         auto bgr = makeRandomBGR(size.height, width, width);
         for (auto op : {RowOp::BgrToGray, RowOp::SobelX, RowOp::SobelY}) {
@@ -289,13 +293,18 @@ int main() {
         for (int h : {1, 2, 3, 5, 13}) {
             Size size{w, h};
             check(size, {{Op::BgrToGray}}, 0);
-            check(size, {{Op::BgrToGray}, {Op::BinaryInv, 70}, {Op::Binary, 128},
-                         {Op::Gaussian3}}, 1);
+            check(size, {{Op::BgrToGray}, {Op::BinaryInv, 70}, {Op::Binary, 128}, {Op::Gaussian3}},
+                  1);
             check(size, {RowStep::hsvMask({170, 10, 70, 255, 50, 240})}, 0);
             check(size, {RowStep::hsvMask({170, 10, 100, 255, 80, 255}, {7, 20, 4}), {Op::Erode3}},
                   1);
             check(size, {RowStep::hsvMask({30, 80}), {Op::Dilate3}, {Op::Erode3}}, 2);
             check(size, {{Op::BinaryInv, 128}}, 0);
+            for (auto op : {Op::Binary, Op::BinaryInv}) {
+                for (uint8_t t : {0, 55, 128, 200, 255})
+                    check(size, {{op, t}, {Op::Erode3}, {Op::Dilate3}}, 2);
+                check(size, {{op, 128}, {Op::Dilate3}, {Op::Gaussian3}, {Op::Erode3}}, 3);
+            }
             for (auto op : {Op::Gaussian3, Op::Erode3, Op::Dilate3, Op::SobelX, Op::SobelY})
                 check(size, {{op}}, 1);
             for (auto op : {Op::SobelX, Op::SobelY}) {

@@ -17,17 +17,17 @@ template <std::size_t N> class BufferSchedule {
   public:
     void step(std::initializer_list<std::size_t> reads, std::initializer_list<BufferWrite> writes) {
         if (steps_ >= std::numeric_limits<std::size_t>::max() - 1)
-            throw std::overflow_error("BufferSchedule: too many steps");
+            MYCV_THROW(std::overflow_error("BufferSchedule: too many steps"));
         // 整步验证通过后才更新区间，禁止读取本步新建的缓冲区。
         for (auto id : reads)
             if (!buffers_.at(id).end)
-                throw std::invalid_argument("BufferSchedule: read before write");
+                MYCV_THROW(std::invalid_argument("BufferSchedule: read before write"));
         std::array<bool, N> seen{};
         for (auto w : writes) {
             if (buffers_.at(w.id).end || seen[w.id])
-                throw std::invalid_argument("BufferSchedule: duplicate write");
+                MYCV_THROW(std::invalid_argument("BufferSchedule: duplicate write"));
             if (!w.alignment || (w.alignment & (w.alignment - 1)))
-                throw std::invalid_argument("BufferSchedule: invalid alignment");
+                MYCV_THROW(std::invalid_argument("BufferSchedule: invalid alignment"));
             seen[w.id] = true;
         }
 
@@ -43,7 +43,7 @@ template <std::size_t N> class BufferSchedule {
                           PlanningStrategy strategy = PlanningStrategy::FirstFit) const {
         auto ranges = buffers_;
         for (const auto &b : ranges)
-            if (!b.end) throw std::invalid_argument("BufferSchedule: missing write");
+            if (!b.end) MYCV_THROW(std::invalid_argument("BufferSchedule: missing write"));
         for (auto id : retained)
             ranges.at(id).end = steps_ + 1;
         return MemoryPlan<N>(ranges, strategy);

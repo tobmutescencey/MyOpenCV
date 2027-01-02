@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [文档索引](guide.md) · [构建与接入](build.md) · [技术路线](roadmap.md)
 
-先按图像尺寸和输入生命周期估算存储，再在目标平台测耗时。详细数据见[性能基线](benchmarks/README.md)和[内存报告](benchmarks/memory.md)。
+先按图像尺寸和输入生命周期估算存储，再在目标平台测耗时。详细数据见[性能基线](benchmarks/README.md)和[内存报告](benchmarks/memory.md)。四条执行路径的耗时、分配和进程峰值见[桌面计算图对照](benchmarks/graph-p2.md)。
 
 ## 执行前如何确认预算
 
@@ -11,6 +11,7 @@
 | 入口 | 执行前可获得的信息 | 需要另外准备 |
 |---|---|---|
 | [pyrDownGray](core.md#查询内存需求) | `pyrDownGrayMemory` 给出对齐起点的精确字节数和输出像素数（U8C1） | 输入、输出行填充、重叠时的快照 |
+| [ImageGraphPlan](graph.md#查询资源与检查预算) | `frameRequirements()` 和 `streamRequirements(options)` 分别报告整帧与多路流预算。后者按输入格式核算一行 | 采集队列、对象、调用栈、回调在流外保留的输出 |
 | [RowPipeline](streaming.md#可组合的逐行预处理) | `planRowPipeline` 给出输入行大小、延迟、缓存行数和工作区上界 | 输入行、流水线对象、回调保留的结果 |
 | [连通域](../include/mycv/imgproc/components.hpp) | `componentMemory` 用于整图结果上界，`componentStreamMemory` 用于逐行回调 | 输出向量或回调存储、流对象 |
 | [blur、resize](core.md#查询内存需求) | `blurMemory` 和 `resizeMemory` 按核尺寸或缩放路径给出对齐起点的精确预算 | 输出行填充、重叠时的快照 |
@@ -41,6 +42,19 @@ cmake --build build/headless --target test_row_allocations sample_row_pipeline_b
 假设应用可用 RAM 为 128 KiB。[逐行示例](../samples/row_pipeline.cpp) 静态预留 32 KiB，其中布局使用 32,379 B，含输入行和两块工作区。按预留量核算，Arena 外还剩 96 KiB。内部未用的 389 B 仍属于该数组。再把两块工作区的峰值加到 32 KiB 上会重复计费。
 
 如果采集驱动还要在同一片 RAM 中存放 640×480 的完整 BGR 帧，仅有效像素就需要 921,600 B。即使借用缓冲区省去了复制，整帧依然放不下。改用逐行采集时还需要统计驱动队列、其他静态数据、对象、线程栈、额外堆存储和回调保留的结果，才能判断整机是否满足限制。
+
+### F407 定时器固件的内存核算
+
+以[定时器版实测](../platforms/stm32f407/README.md#定时器模拟连续采集)为例，320×240 YUYV 输入每行 640 B，固件预生成数据，DMA2 交替写两条行缓冲。以下按 [链接布局](../platforms/stm32f407/flash.ld)核算。
+
+| 统计范围 | 字节数 | 核算方式 |
+|---|---:|---|
+| 普通 SRAM 下部布局 | 14,632 | 含 8,192 B 固定工作区、3,584 B 模拟源、1,280 B 两条目标行和 1,576 B 其他数据及填充 |
+| 独立栈预留 | 32,768 | 栈扫描观察到触及 3,628 B，局部图对象和执行器在栈上 |
+| 堆预留 | 0 | 严格配置，分阶段计数均为零 |
+| 合计预留 | 47,400 | 以上各项之和。Flash 45,124 B 另计 |
+
+[两轮报告](../platforms/stm32f407/paced-results.txt)中工作区上界为 2,671 B、峰值为 2,656 B，均在 8,192 B 固定数组内。栈填充扫描可能漏计未写入的空间。换成真实相机时应重新核对驱动队列、帧同步、中断嵌套和其他运行时存储。该配置没有运行连通域，不能用它判断 640×480 质心验收样例能否在 128 KiB 整机预算内运行。
 
 ### 基准记录规范
 

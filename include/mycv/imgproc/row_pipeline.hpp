@@ -11,9 +11,14 @@ namespace mycv {
 enum class RowBackend { Auto, Scalar, AVX2, NEON };
 bool rowBackendAvailable(RowBackend backend) noexcept;
 
+// 仅选择流式 gray() / 首步 BgrToGray 的来源。YUV422 取原始 Y，不拉伸量程。
+enum class GraySource : uint8_t { BGR888, GRAY8, YUYV, UYVY, RGB565_LE, RGB565_BE };
+int graySourceType(GraySource source);
+
 struct RowPipelineOptions {
     RowBackend backend = RowBackend::Auto;
     bool measureTime = false; // 统计 pushRow 和 finish 的耗时，含回调，不含等待输入的时间
+    GraySource graySource = GraySource::BGR888;
 };
 
 struct RowPipelineStats {
@@ -112,7 +117,8 @@ RowPipelinePlan planRowPipeline(Size size, std::initializer_list<RowStep> steps,
 RowPipelinePlan planRowPipeline(Size size, RowStepRange steps, RowPipelineOptions options = {});
 std::size_t rowPipelineWorkspaceBytes(Size size, std::initializer_list<RowStep> steps);
 
-// 首步为 BgrToGray 或 HsvMask 时输入 U8C3，否则输入 U8C1。工作区在对象生存期内独占。
+// BgrToGray 由 graySource 指定输入，HsvMask 固定 U8C3，其他首步固定 U8C1。
+// 工作区在对象生存期内独占。
 // 所有邻域算子均为 3×3。Sobel 输出饱和到 [0,255] 的单向梯度。
 class RowPipeline {
     template <std::size_t> friend class ImageGraphStream;
@@ -121,6 +127,7 @@ class RowPipeline {
         explicit SharedRows() = default;
         uint8_t *current = nullptr;
         const RowPipeline *history = nullptr;
+        bool maskInput = false;
     };
 
   public:
@@ -157,7 +164,9 @@ class RowPipeline {
         };
         RowOp op;
         uint8_t threshold = 0;
-        bool binary = false, inverse = false, readsSharedHistory = false;
+        bool binary = false, inverse = false;
+        bool readsSharedHistory : 1;
+        bool maskInput : 1;
     };
     friend RowPipelinePlan planRowPipeline(Size, RowStepRange, RowPipelineOptions);
     static RowPipelinePlan compile(Size size, RowStepRange steps, std::pmr::vector<Stage> *output);
@@ -171,6 +180,7 @@ class RowPipeline {
     RowPipelineStats stats_;
     HsvRange range_;
     HsvLighting lighting_;
+    GraySource source_;
     bool measureTime_;
     bool busy_ = false, stopped_ = false;
 

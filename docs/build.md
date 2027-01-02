@@ -100,7 +100,19 @@ cmake --build build --target gray
 
 当前可关闭 `MYCV_GUI`、`MYCV_FFMPEG`、`MYCV_OPENMP` 和 `MYCV_BUILD_COMPARE_TESTS` 验证无窗口、无 OpenCV 对照的调用路径。用 `MYCV_SIMD` 切换手写 SIMD。实际选项以上表及 [CMake 配置](../CMakeLists.txt)为准。
 
-规划中的桌面、嵌入式 Linux、MCU 三种构建配置将分别面向完整开发、设备验证和最小算子子集。MCU 需要进一步核查动态分配、异常、线程、双精度与标准库依赖。目前没有统一的 `MYCV_PROFILE_MCU` 或 `MYCV_ENABLE_HEAP=OFF` 开关。固定 Workspace 的容量限制只覆盖接入它的申请，不能据此承诺整个程序无堆分配。
+STM32F407 使用[独立 CMake 工程](../platforms/stm32f407/CMakeLists.txt)。安装 Arm GNU Toolchain、Newlib 和 Ninja 后，在仓库根目录即可离线交叉编译定时器版固件。下列命令只构建，不连接设备。
+
+```bash
+cmake -S platforms/stm32f407 -B platforms/stm32f407/build/pattern -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DPROBE_OPT=O2 -DPROBE_PROFILE=ON -DPROBE_DSP_SUM=ON \
+  -DPROBE_QVGA=ON -DPROBE_SOURCE=YUYV -DPROBE_NO_HEAP=ON -DPROBE_FAULT=NONE \
+  -DPROBE_DMA=ON -DPROBE_PACED=ON -DPROBE_PATTERN=ON
+cmake --build platforms/stm32f407/build/pattern
+```
+
+板级选项 `PROBE_NO_HEAP` 只作用于 `probe` 目标。该配置禁用 C++ 异常和 RTTI，检查堆边界与最终 ELF，遇到意外分配时写入状态码并停机。默认桌面库仍通过异常报告错误。根工程没有统一的 `MYCV_PROFILE_MCU` 或 `MYCV_ENABLE_HEAP` 开关。固定 Workspace 只能约束经由它申请的存储。
+
+其他固件、烧写和报告长度见[板级配置表](../platforms/stm32f407/README.md#选择验证配置)。不同配置使用独立构建目录，以免继承旧的 CMake 缓存。
 
 ## 编译与测试
 

@@ -6,6 +6,10 @@
 
 | 需要验证的内容 | 报告与数据 |
 |---|---|
+| F407 定时器输入、丢帧恢复和 SRAM 预留 | [固定行频实测](../../platforms/stm32f407/README.md#定时器模拟连续采集) · [原始报告](../../platforms/stm32f407/paced-results.txt) · [存储明细](../performance.md#f407-定时器固件的内存核算) |
+| F407 启动分配与双缓冲 | [零堆对照](../../platforms/stm32f407/README.md#零堆构建) · [DMA 自检](../../platforms/stm32f407/README.md#dma-双缓冲自检) |
+| F407 历史分项基准 | [编译选项](../../platforms/stm32f407/benchmark.md) · [视觉内核](../../platforms/stm32f407/mask-kernels.md) · [回调求和](../../platforms/stm32f407/dsp-sum.md) · [输入格式](../../platforms/stm32f407/README.md#逐行输入格式实测) |
+| 桌面单链与分支汇合的四路径对照、复用前后工作区及延迟 | [P2 桌面实测](graph-p2.md) |
 | NEON 灰度、多通道滤波与可分离滤波内存 | [树莓派 5 算子实测](pi5-filters.md) |
 | 树莓派 5 四路径对照、128 KiB 处理预算与 USB 持续采集 | [ARM 运行时实测](pi5-runtime.md) |
 | 外部像素、固定工作区、动态分配 | [内存报告](memory.md) · [工作空间](#固定容量工作空间) · [防抖外部存储](#防抖外部存储) |

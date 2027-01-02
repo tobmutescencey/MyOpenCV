@@ -19,6 +19,7 @@ constexpr int channels(int t) { return (t >> 3) + 1; }
 
 // 类型常量
 constexpr int U8C1 = makeType(DEPTH_8U, 1);
+constexpr int U8C2 = makeType(DEPTH_8U, 2);
 constexpr int U8C3 = makeType(DEPTH_8U, 3);
 constexpr int S16C1 = makeType(DEPTH_16S, 1); // spatialGradient 的输出类型
 constexpr int F64C1 = makeType(DEPTH_64F, 1);

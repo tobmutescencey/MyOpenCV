@@ -14,7 +14,8 @@
 #include <variant>
 
 namespace mycv {
-// 单个 U8C3 输入。灰度和降采样直接读输入，其余节点引用此前的 U8C1 结果。
+// 整帧使用单个 U8C3 输入，流式 gray() 可通过 graySource
+// 指定格式。灰度和降采样直接读输入，其余节点引用此前的 U8C1 结果。
 class GraphStep {
   public:
     static GraphStep gray() { return GraphStep(Op::Gray); }
@@ -105,7 +106,7 @@ template <size_t N> class ImageGraphPlan {
                    size_t budget = std::numeric_limits<size_t>::max(),
                    PlanningStrategy strategy = PlanningStrategy::FirstFit)
         : input_(input), steps_(steps), layout_(compile(outputs, strategy)) {
-        if (layout_.bytes() > budget) throw std::bad_alloc();
+        if (layout_.bytes() > budget) MYCV_THROW(std::bad_alloc());
     }
 
     const MemoryPlan<2 * N> &layout() const noexcept { return layout_; }
@@ -133,7 +134,7 @@ template <size_t N> class ImageGraphPlan {
     GraphResources streamRequirements(RowPipelineOptions options = {}) const {
         const auto plan = streamPlan(options);
         GraphResources r;
-        r.inputBytes = size_t(input_.width) * 3;
+        r.inputBytes = size_t(input_.width) * elemSize(graySourceType(options.graySource));
         r.planObjectBytes = sizeof(*this);
         r.executorObjectBytes = sizeof(ImageGraphStream<N>);
         r.arenaBytes = r.workspaceBytes = plan.workspaceBytes;
@@ -159,9 +160,9 @@ template <size_t N> class ImageGraphPlan {
 
     // 流式段按末节点索引。仅一段覆盖全图时才可直接接收和交付行。
     bool streamsAt(size_t i) const { return starts_.at(i) != N; }
-    RowPipelinePlan rowPlan(size_t i) const {
+    RowPipelinePlan rowPlan(size_t i, RowPipelineOptions options = {}) const {
         MYCV_ASSERT(streamsAt(i));
-        return planRowPipeline(sizes_[i], range(i));
+        return planRowPipeline(sizes_[i], range(i), options);
     }
     bool canStream() const { return starts_[N - 1] == 0; }
     RowPipeline makeStream(Workspace &work, RowVisitor visit, void *context = nullptr,
@@ -279,7 +280,7 @@ template <size_t N> class ImageGraphPlan {
             case Op::Gaussian3:
             case Op::Erode3:
             case Op::Dilate3:
-                throw std::logic_error("ImageGraphPlan: missing row segment");
+                MYCV_THROW(std::logic_error("ImageGraphPlan: missing row segment"));
             case Op::Gray:
                 cvtColor(bgr, dst, COLOR_BGR2GRAY);
                 break;
@@ -332,8 +333,8 @@ template <size_t N> class ImageGraphPlan {
         const auto &delay = plan.delayRows;
         // 最长路径首次产出后，后续每次输入在每条边上都产生一次相同顺序的
         // 事件。省略稳态重复，不改变两侧差值或排空时各段剩余的行数。
-        const auto height = std::min(size_t(input_.height),
-                                     1 + *std::max_element(delay.begin(), delay.end()));
+        const auto height =
+            std::min(size_t(input_.height), 1 + *std::max_element(delay.begin(), delay.end()));
         auto forward = [&](auto &&self, size_t parent, size_t y) -> void {
             for (auto edge = firstChild[parent]; edge != 2 * N; edge = sibling[edge]) {
                 const auto i = edge / 2;
@@ -411,7 +412,7 @@ template <size_t N> class ImageGraphPlan {
                     op = RowOp::Dilate3;
                     break;
                 default:
-                    throw std::logic_error("ImageGraphPlan: invalid row step");
+                    MYCV_THROW(std::logic_error("ImageGraphPlan: invalid row step"));
                 }
                 rows_[end] = {op, s.threshold_};
                 neighborhood |= rowOperatorTraits(op).access == AccessPattern::Neighborhood;
@@ -429,8 +430,7 @@ template <size_t N> class ImageGraphPlan {
         }
     }
 
-    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs,
-                              PlanningStrategy strategy) {
+    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs, PlanningStrategy strategy) {
         MYCV_ASSERT(input_.width > 0 && input_.height > 0 && outputs.size());
         MYCV_ASSERT(size_t(input_.width) <= std::numeric_limits<size_t>::max() / 3 / input_.height);
         for (auto id : outputs)
@@ -520,7 +520,7 @@ template <size_t N> class ImageGraphStream {
     ImageGraphStream &operator=(const ImageGraphStream &) = delete;
 
     void pushRow(const uint8_t *row, size_t bytes) {
-        MYCV_ASSERT(!stopped_ && row && bytes >= size_t(size_.width) * 3 &&
+        MYCV_ASSERT(!stopped_ && row && bytes >= size_t(size_.width) * elemSize(inputType_) &&
                     received_ < size_.height);
         stopped_ = true;
         forward(N, received_, row, bytes);
@@ -529,7 +529,7 @@ template <size_t N> class ImageGraphStream {
     }
 
     void pushRows(ConstImageView rows) {
-        MYCV_ASSERT(rows.type == U8C3 && rows.cols == size_.width &&
+        MYCV_ASSERT(rows.type == inputType_ && rows.cols == size_.width &&
                     rows.rows <= size_.height - received_);
         for (int y = 0; y < rows.rows; ++y)
             pushRow(rows.ptr(y), rows.rowBytes());
@@ -566,7 +566,8 @@ template <size_t N> class ImageGraphStream {
 
     ImageGraphStream(const ImageGraphPlan<N> &graph, Workspace &work, GraphRowVisitor visit,
                      void *context, RowPipelineOptions options)
-        : size_(graph.input_), visit_(visit), context_(context) {
+        : size_(graph.input_), inputType_(graySourceType(options.graySource)), visit_(visit),
+          context_(context) {
         MYCV_ASSERT(graph.canStreamGraph() && visit);
         const auto plan = graph.streamPlan(options);
         graph.connectEdges(firstChild_, sibling_);
@@ -581,12 +582,15 @@ template <size_t N> class ImageGraphStream {
             if (first == N) continue;
             const auto owner = plan.rowOwner[i];
             RowPipeline::SharedRows shared;
+            const auto &start = graph.steps_[first];
+            shared.maskInput =
+                !start.root() && graph.steps_[start.input_].op_ == GraphStep::Op::Binary;
             if (owner != i) shared.current = std::get<RowPipeline>(stages_[owner]).current_;
             const auto history = plan.historyOwner[i];
             if (history != N && history != i)
                 shared.history = &std::get<RowPipeline>(stages_[history]);
-            stages_[i].template emplace<RowPipeline>(
-                size_, graph.segment(i), work, deliver, &links_[i], options, shared);
+            stages_[i].template emplace<RowPipeline>(size_, graph.segment(i), work, deliver,
+                                                     &links_[i], options, shared);
         }
     }
 
@@ -594,14 +598,12 @@ template <size_t N> class ImageGraphStream {
         auto &link = *static_cast<Link *>(context);
         auto &stream = *link.stream;
         if (link.output) {
+            struct CallbackGuard {
+                bool &active;
+                ~CallbackGuard() { active = false; }
+            } guard{stream.inCallback_};
             stream.inCallback_ = true;
-            try {
-                stream.visit_(link.node, y, row, bytes, stream.context_);
-            } catch (...) {
-                stream.inCallback_ = false;
-                throw;
-            }
-            stream.inCallback_ = false;
+            stream.visit_(link.node, y, row, bytes, stream.context_);
         }
         stream.forward(link.node, y, row, bytes);
     }
@@ -619,6 +621,7 @@ template <size_t N> class ImageGraphStream {
     }
 
     Size size_;
+    int inputType_;
     GraphRowVisitor visit_;
     void *context_;
     std::array<size_t, N + 1> firstChild_{};

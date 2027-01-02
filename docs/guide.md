@@ -13,6 +13,8 @@
 
 | 想完成的任务 | 建议阅读顺序 | 可运行入口 |
 |---|---|---|
+| 无摄像头验证 STM32F407 | [板级配置](../platforms/stm32f407/README.md#选择验证配置) → [TIM2 模拟连续采集](../platforms/stm32f407/README.md#定时器模拟连续采集) | [独立裸机工程](../platforms/stm32f407/CMakeLists.txt) · [报告检查](../platforms/stm32f407/check_dma.py) |
+| 接入 Gray8、YUV422 或 RGB565 | [格式与步长](graph.md#摄像头逐行输入) → [行缓存预算](streaming.md#执行计划与内存预算) | [test_gray_source](../tests/test_gray_source.cpp) |
 | 多个分支共享输入行 | [逐行分发](graph.md#多消费者逐行调度) → [双输入汇合](graph.md#双输入行同步) | [四路输出](../samples/graph_stream.cpp) · [灰度差分](../samples/graph_join.cpp) |
 | 为多个输出规划内存 | [固定节点计算图](graph.md#固定节点计算图) → [生命周期分析](core.md#从读写关系推导生命周期) | [双分支计算图](../samples/image_graph.cpp) |
 | 预先确定处理预算 | [设计原则](architecture.md#长期设计原则) → [需求查询](core.md#查询内存需求) → [作用域回收](core.md#作用域分配) | [融合降采样与滤波](optimizations.md#一段可运行的预算验证) |
@@ -21,7 +23,7 @@
 | 从采集端逐行处理图像 | [颜色筛选](imgproc.md#hsv-转换与颜色筛选) → [行流水线](streaming.md) | [sample_row_pipeline](../samples/row_pipeline.cpp) |
 | 评估内存或定位耗时 | [架构](architecture.md) → [资源预算](performance.md) → [性能报告](benchmarks/README.md) | [基准命令](build.md#编译与测试) |
 
-下文命令默认在仓库根目录运行。示例按需构建。完成仓库配置后，运行 `cmake --build build --target sample_graph_join`，将目标名替换为上表对应项。测试可执行文件位于构建目录的 `tests/` 下。
+下文桌面命令默认在仓库根目录运行。F407 采用独立 CMake 工程，按板级文档指定的目录运行。桌面示例按需构建。完成仓库配置后，运行 `cmake --build build --target sample_graph_join`，将目标名替换为上表对应项。测试可执行文件位于构建目录的 `tests/` 下。
 
 ## 专题目录
 

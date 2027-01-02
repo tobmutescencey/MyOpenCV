@@ -1,0 +1,121 @@
+cmake_minimum_required(VERSION 3.16)
+set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake" CACHE FILEPATH "")
+project(mycv_f407 LANGUAGES CXX ASM)
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(cpu -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard)
+set(ldscript "${CMAKE_CURRENT_SOURCE_DIR}/flash.ld")
+add_executable(probe startup.S runtime.cpp main.cpp
+    ${root}/src/core/workspace.cpp ${root}/src/graph/image_graph.cpp
+    ${root}/src/imgproc/row_pipeline.cpp ${root}/src/imgproc/row_kernels.cpp
+    ${root}/src/imgproc/color.cpp ${root}/src/imgproc/filter.cpp
+    ${root}/src/imgproc/smooth.cpp ${root}/src/video/tracking.cpp)
+set_target_properties(probe PROPERTIES SUFFIX .elf LINK_DEPENDS "${ldscript}")
+target_include_directories(probe PRIVATE ${root}/include)
+target_compile_features(probe PRIVATE cxx_std_17)
+set(PROBE_OPT Os CACHE STRING "Os, O2 or O3")
+if(NOT PROBE_OPT MATCHES "^(Os|O2|O3)$")
+    message(FATAL_ERROR "Invalid PROBE_OPT")
+endif()
+option(PROBE_AUDIT "Count C allocator requests by phase" OFF)
+option(PROBE_NO_HEAP "No heap, fail on allocation" OFF)
+set(PROBE_FAULT NONE CACHE STRING "Strict self-test: NONE, MALLOC or CAPACITY")
+if(NOT PROBE_FAULT STREQUAL "NONE")
+    if(NOT PROBE_NO_HEAP OR NOT PROBE_FAULT MATCHES "^(MALLOC|CAPACITY)$")
+        message(FATAL_ERROR "Fault injection requires PROBE_NO_HEAP and MALLOC or CAPACITY")
+    endif()
+    target_compile_definitions(probe PRIVATE PROBE_FAULT_${PROBE_FAULT})
+endif()
+option(PROBE_DMA "Exercise software ping-pong on DMA2 stream 0" OFF)
+option(PROBE_PROFILE "168 MHz with DWT row profiling" OFF)
+set(report_words 16)
+if(PROBE_PROFILE)
+    set(report_words 23)
+endif()
+if(PROBE_AUDIT OR PROBE_NO_HEAP)
+    math(EXPR report_words "${report_words}+6")
+    target_sources(probe PRIVATE heap_audit.cpp)
+    target_compile_definitions(probe PRIVATE PROBE_AUDIT)
+    foreach(sym malloc calloc realloc memalign aligned_alloc)
+        target_link_options(probe PRIVATE "-Wl,--wrap=${sym}")
+    endforeach()
+endif()
+if(PROBE_NO_HEAP)
+    target_compile_definitions(probe PRIVATE PROBE_NO_HEAP MYCV_FAIL_STOP)
+    target_compile_options(probe PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+                           $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+    target_link_options(probe PRIVATE -Wl,--defsym=no_heap=1)
+    foreach(sym _malloc_r _calloc_r _realloc_r _memalign_r free
+                __cxa_allocate_exception __cxa_free_exception _ZSt9terminatev
+                _ZSt20__throw_length_errorPKc _ZSt24__throw_out_of_range_fmtPKcz
+                _ZSt28__throw_bad_array_new_lengthv _ZSt17__throw_bad_allocv)
+        target_link_options(probe PRIVATE "-Wl,--wrap=${sym}")
+    endforeach()
+endif()
+if(PROBE_DMA)
+    if(NOT PROBE_PROFILE OR NOT PROBE_NO_HEAP OR NOT PROBE_FAULT STREQUAL "NONE")
+        message(FATAL_ERROR "DMA requires PROBE_PROFILE, PROBE_NO_HEAP and PROBE_FAULT=NONE")
+    endif()
+    target_compile_definitions(probe PRIVATE PROBE_DMA)
+    math(EXPR report_words "${report_words}+12")
+endif()
+set(PROBE_SOURCE BGR888 CACHE STRING "Synthetic gray source format")
+target_compile_definitions(probe PRIVATE PROBE_SOURCE=${PROBE_SOURCE})
+option(PROBE_QVGA "320x240 synthetic input" OFF)
+option(PROBE_DSP_SUM "Use USADA8 for the checksum callback" OFF)
+option(PROBE_PACED "TIM2-paced QVGA YUYV DMA test" OFF)
+option(PROBE_PATTERN "Use a precomputed input pattern in paced trials" OFF)
+if(PROBE_PATTERN)
+    if(NOT PROBE_PACED)
+        message(FATAL_ERROR "PROBE_PATTERN requires PROBE_PACED")
+    endif()
+    target_compile_definitions(probe PRIVATE PROBE_PATTERN)
+endif()
+if(PROBE_PACED)
+    if(NOT PROBE_DMA OR NOT PROBE_QVGA OR NOT PROBE_SOURCE STREQUAL "YUYV")
+        message(FATAL_ERROR "Paced input requires PROBE_DMA, PROBE_QVGA and YUYV")
+    endif()
+    target_compile_definitions(probe PRIVATE PROBE_PACED)
+    math(EXPR report_words "${report_words}+40")
+endif()
+if(PROBE_DSP_SUM)
+    target_compile_definitions(probe PRIVATE PROBE_DSP_SUM)
+endif()
+if(PROBE_PROFILE)
+    target_include_directories(probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(probe PRIVATE MYCV_ROW_PROFILE)
+endif()
+if(PROBE_QVGA)
+    target_compile_definitions(probe PRIVATE PROBE_QVGA)
+endif()
+target_compile_options(probe PRIVATE ${cpu} -${PROBE_OPT} -g3 -ffunction-sections -fdata-sections
+    $<$<COMPILE_LANGUAGE:CXX>:-fstack-usage>)
+target_link_options(probe PRIVATE ${cpu} -nostartfiles --specs=nosys.specs -T${ldscript}
+    -Wl,--gc-sections,-Map=probe.map,--print-memory-usage)
+add_custom_command(TARGET probe POST_BUILD
+    COMMAND arm-none-eabi-size probe.elf
+    COMMAND arm-none-eabi-objcopy -O binary probe.elf probe.bin
+    BYPRODUCTS probe.bin VERBATIM)
+
+if(PROBE_NO_HEAP)
+    set_property(TARGET probe APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/check_heap.cmake")
+    add_custom_command(TARGET probe POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -DNM=${CMAKE_NM} -P "${CMAKE_CURRENT_SOURCE_DIR}/check_heap.cmake"
+        VERBATIM)
+endif()
+
+find_program(OPENOCD_EXE openocd)
+if(OPENOCD_EXE)
+    function(add_probe_targets suffix interface transport speed)
+        set(args -f interface/${interface}.cfg -c "transport select ${transport}"
+            -f target/stm32f4x.cfg -c "adapter speed ${speed}")
+        add_custom_target(flash${suffix}
+            COMMAND "${OPENOCD_EXE}" ${args} -c "program {probe.elf} verify reset exit"
+            DEPENDS probe USES_TERMINAL VERBATIM)
+        add_custom_target(report${suffix}
+            COMMAND "${OPENOCD_EXE}" ${args} -c "set words ${report_words}"
+                -f "${CMAKE_CURRENT_SOURCE_DIR}/report.cfg"
+            USES_TERMINAL VERBATIM)
+    endfunction()
+    add_probe_targets("" cmsis-dap swd 1000)
+    add_probe_targets("-stlink" stlink-dap dapdirect_swd 8000)
+endif()

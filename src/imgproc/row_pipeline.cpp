@@ -3,6 +3,7 @@
 #include "filter3.hpp"
 #include "gray.hpp"
 #include "hsv.hpp"
+#include "mask_row.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -10,7 +11,26 @@
 #include <mycv/core/check.hpp>
 #include <mycv/imgproc/row_pipeline.hpp>
 
+#ifdef MYCV_ROW_PROFILE
+#include "profile.hpp"
+#endif
+
 namespace mycv {
+int graySourceType(GraySource source) {
+    switch (source) {
+    case GraySource::BGR888:
+        return U8C3;
+    case GraySource::GRAY8:
+        return U8C1;
+    case GraySource::YUYV:
+    case GraySource::UYVY:
+    case GraySource::RGB565_LE:
+    case GraySource::RGB565_BE:
+        return U8C2;
+    }
+    MYCV_THROW(std::runtime_error("Invalid gray source"));
+}
+
 OperatorTraits rowOperatorTraits(RowOp op) {
     switch (op) {
     case RowOp::BgrToGray:
@@ -29,10 +49,45 @@ OperatorTraits rowOperatorTraits(RowOp op) {
     case RowOp::Custom:
         return {AccessPattern::CustomRow, {}, U8C1, true, false};
     }
-    throw std::runtime_error("RowPipeline: invalid operator");
+    MYCV_THROW(std::runtime_error("RowPipeline: invalid operator"));
 }
 
 namespace {
+// Decode directly into the pipeline current row, including unaligned byte pairs.
+void unpackGray(GraySource source, const uint8_t *src, uint8_t *dst, int width) {
+    if (source == GraySource::GRAY8) {
+        std::memcpy(dst, src, width);
+    } else if (source == GraySource::YUYV || source == GraySource::UYVY) {
+        const size_t offset = source == GraySource::UYVY;
+        int x = 0;
+#if defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__) && defined(__ARMEL__)
+        // Select two Y bytes per word. memcpy also permits unaligned views.
+        const unsigned shift = 8 * offset;
+#pragma GCC unroll 4
+        for (; x <= width - 4; x += 4) {
+            uint32_t a, b;
+            std::memcpy(&a, src + 2 * size_t(x), 4);
+            std::memcpy(&b, src + 2 * size_t(x) + 4, 4);
+            a = (a >> shift) & 0x00ff00ffu;
+            b = (b >> shift) & 0x00ff00ffu;
+            const uint32_t packed = uint16_t(a | (a >> 8)) | ((b | (b >> 8)) << 16);
+            std::memcpy(dst + x, &packed, 4);
+        }
+#endif
+        for (; x < width; ++x)
+            dst[x] = src[2 * size_t(x) + offset];
+    } else {
+        const int high = source == GraySource::RGB565_LE;
+        for (int x = 0; x < width; ++x, src += 2) {
+            const unsigned pixel = (unsigned(src[high]) << 8) | src[1 - high];
+            const unsigned r = pixel >> 11, g = (pixel >> 5) & 63, b = pixel & 31;
+            const uint8_t bgr[]{uint8_t((b << 3) | (b >> 2)), uint8_t((g << 2) | (g >> 4)),
+                                uint8_t((r << 3) | (r >> 2))};
+            dst[x] = detail::grayPixel(bgr);
+        }
+    }
+}
+
 bool neighborhood(RowOp op) { return rowOperatorTraits(op).access == AccessPattern::Neighborhood; }
 
 bool isBinary(RowOp op) { return op == RowOp::Binary || op == RowOp::BinaryInv; }
@@ -177,6 +232,12 @@ RowPipelinePlan planRowPipeline(Size size, std::initializer_list<RowStep> steps,
 RowPipelinePlan planRowPipeline(Size size, RowStepRange steps, RowPipelineOptions options) {
     MYCV_ASSERT(rowBackendAvailable(options.backend));
     auto plan = RowPipeline::compile(size, steps, nullptr);
+    if (steps.begin()->op == RowOp::BgrToGray) {
+        const auto source = options.graySource;
+        if (source == GraySource::YUYV || source == GraySource::UYVY)
+            MYCV_ASSERT(size.width % 2 == 0);
+        plan.inputRowBytes = size_t(size.width) * elemSize(graySourceType(source));
+    }
     plan.backend =
         options.backend == RowBackend::Auto ? detail::nativeRowBackend() : options.backend;
     return plan;
@@ -199,12 +260,18 @@ RowPipeline::RowPipeline(Size size, RowStepRange steps, Workspace &workspace, Ro
                          void *context, RowPipelineOptions options, SharedRows shared)
     : size_(size), plan_(planRowPipeline(size, steps, options)),
       stages_(WorkspaceAccess::get(workspace)), buffer_(WorkspaceAccess::get(workspace)),
-      visit_(visit), context_(context), measureTime_(options.measureTime) {
+      visit_(visit), context_(context), source_(options.graySource),
+      measureTime_(options.measureTime) {
     MYCV_ASSERT(visit);
     range_ = steps.begin()->range;
     lighting_ = steps.begin()->lighting;
     stages_.reserve(plan_.stages);
     compile(size, steps, &stages_);
+    bool mask = shared.maskInput;
+    for (auto &stage : stages_) {
+        stage.maskInput = mask;
+        mask = stage.binary || (mask && (stage.op == RowOp::Erode3 || stage.op == RowOp::Dilate3));
+    }
     if (shared.current) {
         MYCV_ASSERT(plan_.bufferedRows == 1 && !shared.history);
         current_ = shared.current;
@@ -232,14 +299,21 @@ RowPipeline::RowPipeline(Size size, RowStepRange steps, Workspace &workspace, Ro
 
 void RowPipeline::apply(const Stage &s, const uint8_t *a, const uint8_t *b, const uint8_t *c,
                         uint8_t *out) {
+#ifdef MYCV_ROW_PROFILE
+    profile::Timer timer{s.op == RowOp::Gaussian3 ? profile::Gaussian
+                         : s.op == RowOp::Erode3  ? profile::Erode
+                                                  : profile::Dilate};
+#endif
     switch (s.op) {
     case RowOp::Gaussian3:
         return runFilter<RowOp::Gaussian3>(a, b, c, size_.width, out, s.binary, s.threshold,
                                            s.inverse);
     case RowOp::Erode3:
+        if (s.maskInput && !s.binary) return detail::maskMorphRow<true>(a, b, c, size_.width, out);
         return runFilter<RowOp::Erode3>(a, b, c, size_.width, out, s.binary, s.threshold,
                                         s.inverse);
     case RowOp::Dilate3:
+        if (s.maskInput && !s.binary) return detail::maskMorphRow<false>(a, b, c, size_.width, out);
         return runFilter<RowOp::Dilate3>(a, b, c, size_.width, out, s.binary, s.threshold,
                                          s.inverse);
     default:
@@ -256,8 +330,7 @@ void RowPipeline::process(int y, size_t first) {
             continue;
         }
         if (!neighborhood(s.op)) {
-            for (int x = 0; x < size_.width; ++x)
-                current_[x] = ((current_[x] > s.threshold) != s.inverse) ? 255 : 0;
+            detail::thresholdRow(current_, current_, size_.width, s.threshold, s.inverse);
             continue;
         }
         // 各邻域核在最后一次读取后复用最旧行，保留最近两行供下一窗口使用。
@@ -290,16 +363,31 @@ void RowPipeline::pushRow(const uint8_t *row, size_t bytes) {
         detail::hsvMaskRow(row, current_, size_.width, range_, lighting_);
         process(int(stats_.inputRows), 1);
     } else if (s.op == RowOp::BgrToGray) {
+#ifdef MYCV_ROW_PROFILE
+        const auto begin = profile::now();
+#endif
         const bool accelerated = plan_.backend != RowBackend::Scalar;
-        if (s.binary)
+        if (source_ != GraySource::BGR888) {
+            unpackGray(source_, row, current_, size_.width);
+            if (s.binary)
+                detail::thresholdRow(current_, current_, size_.width, s.threshold, s.inverse);
+        } else if (s.binary)
             detail::grayThresholdRow(row, current_, size_.width, accelerated, s.threshold,
                                      s.inverse);
         else
             detail::grayRow(row, current_, size_.width, accelerated);
+#ifdef MYCV_ROW_PROFILE
+        profile::ticks[profile::Gray] += profile::now() - begin;
+#endif
         process(int(stats_.inputRows), 1);
     } else if (s.binary && !neighborhood(s.op)) {
-        for (int x = 0; x < size_.width; ++x)
-            current_[x] = ((row[x] > s.threshold) != s.inverse) ? 255 : 0;
+#ifdef MYCV_ROW_PROFILE
+        const auto begin = profile::now();
+#endif
+        detail::thresholdRow(row, current_, size_.width, s.threshold, s.inverse);
+#ifdef MYCV_ROW_PROFILE
+        profile::ticks[profile::Threshold] += profile::now() - begin;
+#endif
         process(int(stats_.inputRows), 1);
     } else {
         std::memcpy(current_, row, size_.width);
@@ -311,7 +399,10 @@ void RowPipeline::pushRow(const uint8_t *row, size_t bytes) {
 
 void RowPipeline::pushRows(ConstImageView rows) {
     MYCV_ASSERT(!busy_ && !stopped_ && rows.cols == size_.width);
-    MYCV_ASSERT(rows.type == rowOperatorTraits(stages_.front().op).inputType);
+    const auto op = stages_.front().op;
+    const int type =
+        op == RowOp::BgrToGray ? graySourceType(source_) : rowOperatorTraits(op).inputType;
+    MYCV_ASSERT(rows.type == type);
     MYCV_ASSERT(size_t(rows.rows) <= size_t(size_.height) - stats_.inputRows);
     for (int y = 0; y < rows.rows; ++y)
         pushRow(rows.ptr(y), rows.rowBytes());

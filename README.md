@@ -4,6 +4,10 @@ MyOpenCV 是面向资源受限平台的 C++17 视觉库。它支持借用外部�
 
 [文档索引](docs/guide.md) · [构建与接入](docs/build.md) · [架构设计](docs/architecture.md) · [验收目标与进度](docs/roadmap.md)
 
+**STM32F407ZGT6 已完成无摄像头实机验证。** 168 MHz 零堆固件用 TIM2 定时送入 320×240 YUYV 合成数据，DMA2 交替写入两条行缓冲。15、20、25、30 FPS 四档各测两轮，每轮 100 帧全部通过。另做的故障注入验证了丢弃残帧和下一帧恢复。真实摄像头采集与长期稳定性仍待验证。
+
+[板级构建与复测](platforms/stm32f407/README.md) · [逐行输入格式](docs/graph.md#摄像头逐行输入) · [内存核算](docs/performance.md#f407-定时器固件的内存核算) · [v0.2 进度](docs/roadmap.md#下一阶段的开发顺序)
+
 ## 快速开始
 
 需要 CMake 3.16 或更高版本和支持 C++17 的编译器。在 Linux 仓库根目录运行下列命令。示例使用合成数据，无需相机、窗口或视频文件。
@@ -11,10 +15,10 @@ MyOpenCV 是面向资源受限平台的 C++17 视觉库。它支持借用外部�
 ```bash
 cmake -S . -B build/headless -DCMAKE_BUILD_TYPE=Release \
   -DMYCV_GUI=OFF -DMYCV_FFMPEG=OFF -DMYCV_BUILD_COMPARE_TESTS=OFF
-cmake --build build/headless --target sample_row_pipeline sample_graph_join test_graph_stream -j4
+cmake --build build/headless --target sample_row_pipeline sample_graph_join test_graph_stream test_gray_source -j4
 ./build/headless/sample_row_pipeline
 ./build/headless/sample_graph_join
-(cd build/headless && ctest -R '^test_graph_stream$' --output-on-failure)
+(cd build/headless && ctest -R '^test_(graph_stream|gray_source)$' --output-on-failure)
 ```
 
 两个示例都使用 640×480 合成输入。下表是桌面构建结果，可用上面的命令在本机核对。

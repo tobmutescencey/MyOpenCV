@@ -1,3 +1,4 @@
+#include <mycv/core/check.hpp>
 #include <mycv/core/workspace.hpp>
 
 #include <algorithm>
@@ -7,7 +8,7 @@
 namespace mycv {
 Workspace::Workspace(void *buffer, std::size_t capacity)
     : fixed_(true), buffer_(static_cast<std::byte *>(buffer)), capacity_(capacity) {
-    if (!buffer && capacity) throw std::invalid_argument("Workspace: null buffer");
+    if (!buffer && capacity) MYCV_THROW(std::invalid_argument("Workspace: null buffer"));
 }
 
 void Workspace::release() noexcept {
@@ -25,9 +26,8 @@ std::size_t Workspace::reservedBytes() const noexcept {
     return total;
 }
 
-Workspace::Scope::Scope(Workspace &ws)
-    : workspace_(ws), previous_(ws.scope_), mark_(ws.used_) {
-    if (!ws.fixed_ || ws.active_) throw std::logic_error("Workspace: need idle fixed arena");
+Workspace::Scope::Scope(Workspace &ws) : workspace_(ws), previous_(ws.scope_), mark_(ws.used_) {
+    if (!ws.fixed_ || ws.active_) MYCV_THROW(std::logic_error("Workspace: need idle fixed arena"));
     ws.scope_ = this;
 }
 
@@ -38,17 +38,17 @@ Workspace::Scope::~Scope() {
 }
 
 void *Workspace::Scope::allocate(std::size_t bytes, std::size_t alignment) {
-    if (workspace_.scope_ != this) throw std::logic_error("Workspace: inactive scope");
+    if (workspace_.scope_ != this) MYCV_THROW(std::logic_error("Workspace: inactive scope"));
     if (!bytes || !alignment || (alignment & (alignment - 1)))
-        throw std::invalid_argument("Workspace: invalid size or alignment");
+        MYCV_THROW(std::invalid_argument("Workspace: invalid size or alignment"));
     return workspace_.allocateFixed(bytes, alignment);
 }
 
 void *Workspace::allocateFixed(std::size_t bytes, std::size_t alignment) {
     auto remaining = capacity_ - used_;
-    if (!remaining || bytes > remaining) throw std::bad_alloc();
+    if (!remaining || bytes > remaining) MYCV_THROW(std::bad_alloc());
     void *ptr = buffer_ + used_;
-    if (!std::align(alignment, bytes, ptr, remaining)) throw std::bad_alloc();
+    if (!std::align(alignment, bytes, ptr, remaining)) MYCV_THROW(std::bad_alloc());
     used_ = capacity_ - remaining + bytes;
     peak_ = std::max(peak_, used_);
     return ptr;
@@ -56,7 +56,7 @@ void *Workspace::allocateFixed(std::size_t bytes, std::size_t alignment) {
 
 void *Workspace::do_allocate(std::size_t bytes, std::size_t alignment) {
     if (fixed_) {
-        if (scope_) throw std::logic_error("Workspace: raw scope is active");
+        if (scope_) MYCV_THROW(std::logic_error("Workspace: raw scope is active"));
         auto ptr = allocateFixed(bytes, alignment);
         ++active_;
         return ptr;

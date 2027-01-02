@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <mycv/core/check.hpp>
 #include <mycv/core/workspace.hpp>
 #include <stdexcept>
 
@@ -31,7 +32,7 @@ template <std::size_t N> class MemoryPlan {
         : buffers_(buffers) {
         for (const auto &b : buffers_) {
             if (b.begin >= b.end || !b.alignment || (b.alignment & (b.alignment - 1)))
-                throw std::invalid_argument("MemoryPlan: invalid lifetime or alignment");
+                MYCV_THROW(std::invalid_argument("MemoryPlan: invalid lifetime or alignment"));
             if (b.bytes) alignment_ = std::max(alignment_, b.alignment);
         }
         bool found = false;
@@ -40,7 +41,7 @@ template <std::size_t N> class MemoryPlan {
             if (strategy == candidate || strategy == PlanningStrategy::BestOfHeuristics)
                 found |= tryLayout(candidate, found);
         }
-        if (!found) throw std::overflow_error("MemoryPlan: no representable layout");
+        if (!found) MYCV_THROW(std::overflow_error("MemoryPlan: no representable layout"));
     }
 
     MemoryPlanStats stats() const noexcept {
@@ -63,9 +64,9 @@ template <std::size_t N> class MemoryPlan {
     // 检查整份计划的容量与首地址。零字节块返回空指针。
     std::byte *address(std::size_t i, void *base, std::size_t capacity) const {
         const auto &b = buffers_.at(i);
-        if (capacity < bytes_) throw std::bad_alloc();
+        if (capacity < bytes_) MYCV_THROW(std::bad_alloc());
         if (bytes_ && (!base || reinterpret_cast<std::uintptr_t>(base) % alignment_))
-            throw std::invalid_argument("MemoryPlan: null or misaligned storage");
+            MYCV_THROW(std::invalid_argument("MemoryPlan: null or misaligned storage"));
         return b.bytes ? static_cast<std::byte *>(base) + offsets_[i] : nullptr;
     }
 

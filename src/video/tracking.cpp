@@ -208,7 +208,7 @@ detail::PyramidLayout detail::pyramidLayout(Size size, Size window, int maxLevel
         w = half(w);
         h = half(h);
         auto remaining = std::numeric_limits<size_t>::max() - layout.bytes;
-        if (remaining / 2 / h < size_t(w)) throw std::bad_alloc();
+        if (remaining / 2 / h < size_t(w)) MYCV_THROW(std::bad_alloc());
         layout.bytes += 2 * size_t(w) * h;
         ++layout.count;
     }
@@ -223,7 +223,7 @@ size_t detail::flowScratchBytes(Size size, Size window, int maxLevel) {
     if (!maxLevel || !canReduce(size.width, size.height, window)) return flow;
     // reduceLevel 的五列索引和 streamRows 的五行横向和。
     uint64_t rows = uint64_t(half(size.width)) * 10 * sizeof(int) + alignof(int) - 1;
-    if (rows > std::numeric_limits<size_t>::max()) throw std::bad_alloc();
+    if (rows > std::numeric_limits<size_t>::max()) MYCV_THROW(std::bad_alloc());
     return std::max(flow, size_t(rows));
 }
 
@@ -358,7 +358,7 @@ void calcOpticalFlowPyrLK(const Mat &prev, const Mat &next, const std::vector<Po
     const auto layout = detail::pyramidLayout({prev.cols, prev.rows}, window, maxLevel);
     const int count = layout.count;
     const size_t bytes = layout.bytes;
-    if (bytes > cache.limit_) throw std::bad_alloc();
+    if (bytes > cache.limit_) MYCV_THROW(std::bad_alloc());
     auto cursor = cache.buffer_;
     if (cursor && count > 1) {
         // 两帧的输入都要保留到跟踪结束。写入前排除与像素区相交的图像。

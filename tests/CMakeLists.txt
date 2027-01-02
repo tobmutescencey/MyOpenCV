@@ -81,6 +81,7 @@ if(TARGET PkgConfig::FFMPEG)
 endif()
 
 mycv_test(audit_probes audit.cpp)
+mycv_test(test_gray_source test_gray_source.cpp)
 mycv_test(test_workspace test_workspace.cpp)
 
 # 分配计数器只链接到下列独立进程，不影响库、应用和计时基准。

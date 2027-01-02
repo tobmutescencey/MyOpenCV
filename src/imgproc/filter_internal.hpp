@@ -18,7 +18,7 @@ template <class F> void outputDepth(int depth, F fn) {
     case DEPTH_64F:
         return fn(double{});
     default:
-        throw std::invalid_argument("Unsupported filter output depth");
+        MYCV_THROW(std::invalid_argument("Unsupported filter output depth"));
     }
 }
 
@@ -68,7 +68,8 @@ void separable(const Mat &src, Mat &dst, const std::vector<K> &kx, const std::ve
                     pixel[c] = v;
                 }
             };
-            for (int x = begin; x < left; ++x) edge(x);
+            for (int x = begin; x < left; ++x)
+                edge(x);
             if (right > left) {
                 auto dstRow = row + size_t(left - begin) * cn;
                 const size_t length = size_t(right - left) * cn;
@@ -78,10 +79,12 @@ void separable(const Mat &src, Mat &dst, const std::vector<K> &kx, const std::ve
                 for (int j = 1; j < kw; ++j) {
                     const auto samples = first + size_t(j) * cn;
                     const Acc weight = kx[j];
-                    for (size_t x = 0; x < length; ++x) dstRow[x] += weight * samples[x];
+                    for (size_t x = 0; x < length; ++x)
+                        dstRow[x] += weight * samples[x];
                 }
             }
-            for (int x = right; x < end; ++x) edge(x);
+            for (int x = right; x < end; ++x)
+                edge(x);
         };
 
         int64_t next = 0;
@@ -92,13 +95,16 @@ void separable(const Mat &src, Mat &dst, const std::vector<K> &kx, const std::ve
             }
             // 最旧的逻辑行将在下一步被覆盖，可就地累加。保持系数顺序和舍入位置。
             auto sum = ring.slot(y);
-            for (size_t x = 0; x < width; ++x) sum[x] = Acc{} + Acc(ky[0]) * sum[x];
+            for (size_t x = 0; x < width; ++x)
+                sum[x] = Acc{} + Acc(ky[0]) * sum[x];
             for (int j = 1; j < kh; ++j) {
                 const auto h = ring.slot(int64_t(y) + j);
-                for (size_t x = 0; x < width; ++x) sum[x] += Acc(ky[j]) * h[x];
+                for (size_t x = 0; x < width; ++x)
+                    sum[x] += Acc(ky[j]) * h[x];
             }
             auto out = dst.ptr<D>(y) + size_t(begin) * cn;
-            for (size_t x = 0; x < width; ++x) out[x] = finish(sum[x]);
+            for (size_t x = 0; x < width; ++x)
+                out[x] = finish(sum[x]);
         }
         begin = end;
     }

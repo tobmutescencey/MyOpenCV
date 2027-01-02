@@ -85,7 +85,7 @@ MemoryRequirement blurMemory(Size size, int type, Size ksize, BorderType border)
     MYCV_ASSERT(size.width > 0 && size.height > 0 && type >= 0 && depthOf(type) == DEPTH_8U);
     MYCV_ASSERT(border == BORDER_REPLICATE || border == BORDER_REFLECT_101);
     if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
-        throw std::runtime_error("blur: ksize 必须是正的奇数");
+        MYCV_THROW(std::runtime_error("blur: ksize 必须是正的奇数"));
     const int cn = channels(type);
     MYCV_ASSERT(size.width <= std::numeric_limits<int>::max() / cn);
     MYCV_ASSERT(int64_t(ksize.width) * ksize.height <= std::numeric_limits<int64_t>::max() / 256);
@@ -177,14 +177,14 @@ void gaussianBlur(const Mat &input, Mat &dst, Size ksize, double sigmaX, double 
     MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
     MYCV_ASSERT(std::isfinite(sigmaX) && std::isfinite(sigmaY));
     if (ksize.width <= 0 || ksize.height <= 0 || ksize.width % 2 == 0 || ksize.height % 2 == 0)
-        throw std::runtime_error("gaussianBlur: ksize 必须是正的奇数");
+        MYCV_THROW(std::runtime_error("gaussianBlur: ksize 必须是正的奇数"));
 
     const int H = src.rows, W = src.cols;
     // 单行/单列图：OpenCV 把那维的核缩成 1，旧版 reflect101 在 n=1 上会原地打转
     const int kw = (W == 1) ? 1 : ksize.width;
     const int kh = (H == 1) ? 1 : ksize.height;
     if (kw > 2LL * W - 1 || kh > 2LL * H - 1)
-        throw std::runtime_error("gaussianBlur: ksize 比图大太多");
+        MYCV_THROW(std::runtime_error("gaussianBlur: ksize 比图大太多"));
 
     if (channels(src.type) <= 4 && ksize.width == ksize.height && ksize.width >= 3 &&
         ksize.width <= 7 && sigmaX <= 0 && sigmaY <= 0 && border == BORDER_REFLECT_101) {
@@ -261,7 +261,7 @@ void medianBlur(const Mat &input, Mat &dst, int ksize) {
     MYCV_ASSERT(!src.empty());
     MYCV_ASSERT(depthOf(src.type) == DEPTH_8U);
     if (ksize < 1 || ksize % 2 == 0)
-        throw std::runtime_error("medianBlur: ksize 必须是不小于 1 的奇数");
+        MYCV_THROW(std::runtime_error("medianBlur: ksize 必须是不小于 1 的奇数"));
     MYCV_ASSERT(ksize <= 46340);
     if (ksize == 1) {
         dst.create(src.rows, src.cols, src.type);

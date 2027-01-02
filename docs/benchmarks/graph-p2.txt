@@ -1,0 +1,182 @@
+workload=chain cpu=3
+version=baseline round=1
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1872 P95=0.1908 P99=0.1939 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2748 P95=0.2800 P99=0.2831 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2778 P95=0.2817 P99=0.2848 ms
+opencv buffers=614400 P50=0.1495 P95=0.1521 P99=0.1533 ms
+version=current round=1
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1899 P95=0.1936 P99=0.1958 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2771 P95=0.2822 P99=0.2870 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2736 P95=0.2782 P99=0.2804 ms
+opencv buffers=614400 P50=0.1506 P95=0.1537 P99=0.1550 ms
+version=baseline round=2
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1898 P95=0.1935 P99=0.1976 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2776 P95=0.2823 P99=0.2846 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2753 P95=0.2797 P99=0.2836 ms
+opencv buffers=614400 P50=0.1500 P95=0.1525 P99=0.1534 ms
+version=current round=2
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1872 P95=0.1908 P99=0.1922 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2730 P95=0.2782 P99=0.2847 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2774 P95=0.2821 P99=0.2901 ms
+opencv buffers=614400 P50=0.1503 P95=0.1538 P99=0.1550 ms
+version=baseline round=3
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1884 P95=0.1929 P99=0.1979 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2739 P95=0.2793 P99=0.2861 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2806 P95=0.2863 P99=0.2937 ms
+opencv buffers=614400 P50=0.1496 P95=0.1529 P99=0.1567 ms
+version=current round=3
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 P50=0.1899 P95=0.1939 P99=0.1993 ms
+frame buffers=311783 diff=0 max_error=0 P50=0.2770 P95=0.2845 P99=0.2908 ms
+stream buffers=311783 diff=0 max_error=0 P50=0.2942 P95=0.3013 P99=0.3088 ms
+opencv buffers=614400 P50=0.1509 P95=0.1552 P99=0.1582 ms
+version=baseline allocations
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+frame buffers=311783 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+stream buffers=311783 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=614400 first_new=29 warmup_new=523 measured_new=10400 new/frame=26.00 extra_live_peak=8316
+version=baseline isolated=step
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+step buffers=614400 P50=0.1903 P95=0.1943 P99=0.1970 ms
+peak_rss_kib=139112
+version=baseline isolated=frame
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+frame buffers=311783 P50=0.2776 P95=0.2899 P99=0.2968 ms
+peak_rss_kib=139024
+version=baseline isolated=stream
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+stream buffers=311783 P50=0.2776 P95=0.2893 P99=0.2923 ms
+peak_rss_kib=139000
+version=baseline isolated=opencv
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+opencv buffers=614400 P50=0.1493 P95=0.1543 P99=0.1576 ms
+peak_rss_kib=140052
+version=current allocations
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+step buffers=614400 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+frame buffers=311783 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+stream buffers=311783 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=614400 first_new=29 warmup_new=523 measured_new=10400 new/frame=26.00 extra_live_peak=8316
+version=current isolated=step
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+step buffers=614400 P50=0.1878 P95=0.1918 P99=0.1976 ms
+peak_rss_kib=138928
+version=current isolated=frame
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+frame buffers=311783 P50=0.2729 P95=0.2789 P99=0.2852 ms
+peak_rss_kib=139008
+version=current isolated=stream
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+workspace_peak=4576
+stream buffers=311783 P50=0.2775 P95=0.2829 P99=0.2902 ms
+peak_rss_kib=139072
+version=current isolated=opencv
+case=chain input=921600 workspace=4583 waiting_rows=0 warmup=20 samples=400
+opencv buffers=614400 P50=0.1493 P95=0.1525 P99=0.1542 ms
+peak_rss_kib=140680
+workload=gradient cpu=3
+version=baseline round=1
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+workspace_peak=9080
+step buffers=921600 diff=0 max_error=0 P50=0.3165 P95=0.3213 P99=0.3275 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3344 P95=0.3416 P99=0.3481 ms
+stream buffers=316301 diff=0 max_error=0 P50=0.3445 P95=0.3676 P99=0.3731 ms
+opencv buffers=921600 P50=0.1980 P95=0.2009 P99=0.2056 ms
+version=current round=1
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+workspace_peak=6520
+step buffers=921600 diff=0 max_error=0 P50=0.3163 P95=0.3228 P99=0.3303 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3343 P95=0.3432 P99=0.3514 ms
+stream buffers=313741 diff=0 max_error=0 P50=0.3443 P95=0.3540 P99=0.3610 ms
+opencv buffers=921600 P50=0.1963 P95=0.2007 P99=0.2050 ms
+version=baseline round=2
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+workspace_peak=9080
+step buffers=921600 diff=0 max_error=0 P50=0.3203 P95=0.3254 P99=0.3290 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3370 P95=0.3442 P99=0.3476 ms
+stream buffers=316301 diff=0 max_error=0 P50=0.3782 P95=0.3850 P99=0.4038 ms
+opencv buffers=921600 P50=0.1998 P95=0.2041 P99=0.2082 ms
+version=current round=2
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+workspace_peak=6520
+step buffers=921600 diff=0 max_error=0 P50=0.3161 P95=0.3234 P99=0.3301 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3385 P95=0.3471 P99=0.3554 ms
+stream buffers=313741 diff=0 max_error=0 P50=0.3427 P95=0.3534 P99=0.3591 ms
+opencv buffers=921600 P50=0.1960 P95=0.2009 P99=0.2046 ms
+version=baseline round=3
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+workspace_peak=9080
+step buffers=921600 diff=0 max_error=0 P50=0.3190 P95=0.3226 P99=0.3315 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3371 P95=0.3447 P99=0.3480 ms
+stream buffers=316301 diff=0 max_error=0 P50=0.3546 P95=0.3641 P99=0.3808 ms
+opencv buffers=921600 P50=0.1979 P95=0.2020 P99=0.2060 ms
+version=current round=3
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+workspace_peak=6520
+step buffers=921600 diff=0 max_error=0 P50=0.3158 P95=0.3200 P99=0.3276 ms
+frame buffers=923551 diff=0 max_error=0 P50=0.3353 P95=0.3431 P99=0.3523 ms
+stream buffers=313741 diff=0 max_error=0 P50=0.3603 P95=0.3682 P99=0.3747 ms
+opencv buffers=921600 P50=0.1964 P95=0.1999 P99=0.2036 ms
+version=baseline allocations
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+workspace_peak=9080
+step buffers=921600 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+frame buffers=923551 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+stream buffers=316301 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=921600 first_new=38 warmup_new=684 measured_new=13600 new/frame=34.00 extra_live_peak=8316
+version=baseline isolated=step
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+step buffers=921600 P50=0.3140 P95=0.3192 P99=0.3221 ms
+peak_rss_kib=139076
+version=baseline isolated=frame
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+frame buffers=923551 P50=0.3330 P95=0.3389 P99=0.3416 ms
+peak_rss_kib=139140
+version=baseline isolated=stream
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+workspace_peak=9080
+stream buffers=316301 P50=0.3407 P95=0.3444 P99=0.3472 ms
+peak_rss_kib=138408
+version=baseline isolated=opencv
+case=gradient input=921600 workspace=9101 waiting_rows=3 warmup=20 samples=400
+opencv buffers=921600 P50=0.1953 P95=0.1991 P99=0.2022 ms
+peak_rss_kib=140348
+version=current allocations
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+workspace_peak=6520
+step buffers=921600 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+frame buffers=923551 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+stream buffers=313741 diff=0 max_error=0 first_new=0 warmup_new=0 measured_new=0 new/frame=0.00 extra_live_peak=0
+opencv buffers=921600 first_new=38 warmup_new=684 measured_new=13600 new/frame=34.00 extra_live_peak=8316
+version=current isolated=step
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+step buffers=921600 P50=0.3181 P95=0.3234 P99=0.3293 ms
+peak_rss_kib=138992
+version=current isolated=frame
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+frame buffers=923551 P50=0.3305 P95=0.3382 P99=0.3449 ms
+peak_rss_kib=138688
+version=current isolated=stream
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+workspace_peak=6520
+stream buffers=313741 P50=0.3374 P95=0.3491 P99=0.3537 ms
+peak_rss_kib=138880
+version=current isolated=opencv
+case=gradient input=921600 workspace=6541 waiting_rows=1 warmup=20 samples=400
+opencv buffers=921600 P50=0.1969 P95=0.2037 P99=0.2102 ms
+peak_rss_kib=140404

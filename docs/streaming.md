@@ -32,11 +32,13 @@ auto plan = planRowPipeline({640, 480}, {{RowOp::BgrToGray}, {RowOp::Binary, 100
 
 | 行算子 | access | 输入 | 上下左右各需 | 可融合后续阈值 |
 |---|---|---|---|---|
-| BgrToGray | Pixelwise | U8C3 | 0 | 是 |
+| BgrToGray | Pixelwise | 默认 U8C3 | 0 | 是 |
 | HsvMask | Pixelwise | U8C3 | 0 | 否 |
 | Binary、BinaryInv | Pixelwise | U8C1 | 0 | 是 |
 | Gaussian3、SobelX/Y、Erode3、Dilate3 | Neighborhood | U8C1 | 1 | 是 |
 | Custom | CustomRow | U8C1 | 允许访问整行 | 否 |
+
+`rowOperatorTraits` 描述默认输入。选择其他灰度来源时，按 `graySourceType(options.graySource)` 和 `planRowPipeline(size, steps, options).inputRowBytes` 核对首级类型和行长度。后续步骤仍读取 U8C1。
 
 `supportsInplace` 指能否直接改写当前工作行。二值化和自定义回调允许这样做，邻域核复用的是最旧历史行。流水线不会改写调用者传入的像素。自定义回调会阻断跨步融合。若 `plan.hasCustom` 为真，`halo.left/right` 仅统计内置步骤，不能据此裁剪回调可读的列。
 
@@ -47,6 +49,8 @@ auto plan = planRowPipeline({640, 480}, {{RowOp::BgrToGray}, {RowOp::Binary, 100
 ### 融合规则与数值约束
 
 BGR 转灰度、高斯、Sobel 和形态学输出都可以融合紧随的阈值比较。灰度融合在写回前对舍入后的灰度值做比较，直接输出 0 或 255。设 S = 3735B + 19235G + 9798R，按[现有标量公式](../src/imgproc/gray.hpp)，灰度值为 ⌊(S + 16384) / 32768⌋。对于整数阈值 T，灰度值大于 T 等价于 S + 16384 ≥ (T + 1) × 32768。直接与 T × 32768 比较可能改变临界像素的分类。
+
+流式执行器会追踪阈值输出的二值属性。对已知只含 0 与 255 的行，独立的 3×3 腐蚀和膨胀可用[按位与、或](../src/imgproc/mask_row.hpp)计算。遇到高斯或自定义回调等可能改变取值范围的步骤后，除非重新得到二值输出，否则使用通用灰度路径。板测将[内核优化与校验回调优化](../platforms/stm32f407/README.md#二值掩膜优化复测)分别记录。
 
 后续可评估归一化与类型转换、灰度与缩放、高斯与梯度、双向梯度共享取样，以及缩放与数据布局转换。对于每种候选组合，先检查中间结果是否还被读取，再用分步路径核对通道顺序、窄图、饱和、舍入和边界。
 
@@ -120,7 +124,7 @@ cmake --build build --target sample_components
 
 | RowOp | 与整帧接口的对应关系 | 延迟 |
 |---|---|---|
-| BgrToGray | 只允许在首级，等价于 COLOR_BGR2GRAY | 0 行 |
+| BgrToGray | 只允许在首级，默认等价于 COLOR_BGR2GRAY，其他输入由 `graySource` 指定 | 0 行 |
 | HsvMask | 只允许在首级，从 BGR 直接生成 HSV 范围掩膜 | 0 行 |
 | Binary / BinaryInv | 阈值默认 127，最大值 255，分别取大于或小于等于阈值的像素 | 0 行 |
 | Gaussian3 | 3×3 高斯，默认 sigma，REFLECT_101 | 1 行 |
@@ -148,13 +152,13 @@ pipeline.finish();
 components.finish();
 ```
 
-每帧先提交恰好 H 行，再从上游到下游依次调用 `finish()`。末尾各级会补齐边界，可能在一次调用中输出多行。下一帧开始前重置两个对象。回调必须同步消费数据，禁止保留指针或重入同一对象。回调异常或采集丢帧后重置整条链路。输入行在 `pushRow` 返回后可覆写。首级为灰度转换或 HSV 筛选时每行读取 3W 字节，其余情况读取 W 字节。
+每帧先提交恰好 H 行，再从上游到下游依次调用 `finish()`。末尾各级会补齐边界，可能在一次调用中输出多行。下一帧开始前重置两个对象。回调必须同步消费数据，禁止保留指针或重入同一对象。回调异常或采集丢帧后重置整条链路。输入行在 `pushRow` 返回后可覆写。首级为 `BgrToGray` 时，Gray8、YUV422 或 RGB565、BGR888 分别读取 W、2W、3W 字节，详见[格式与字节顺序](graph.md#摄像头逐行输入)。`HsvMask` 仍需 3W 字节的 BGR，其他首级读取 W 字节。
 
 ### 执行计划与内存预算
 
 已有带行填充的 [ConstImageView](core.md#只读与可写图像视图) 时可以调用 `pipeline.pushRows(view)`。每批可包含一行或多行，宽度和像素类型必须匹配首级。若该批超过剩余行数，会在提交第一行前拒绝。调用返回后可复用本批缓冲区。累计收到 H 行后仍需调用 `finish()`，以输出等待下边界的结果。
 
-`planRowPipeline(size, steps)` 可在分配工作区之前查询计划，构造后的 `pipeline.plan()` 返回同一组指标。至少提供一个步骤。构造时生成执行表，`reset()` 和逐行处理复用该表。
+`planRowPipeline(size, steps, options)` 可在分配工作区之前查询计划，构造后的 `pipeline.plan()` 返回同一组指标。至少提供一个步骤。构造时生成执行表，`reset()` 和逐行处理复用该表。
 
 | 字段 | 含义 | 上述 640×480 示例 |
 |---|---|---:|
