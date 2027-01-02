@@ -53,26 +53,33 @@ OperatorTraits rowOperatorTraits(RowOp op) {
 }
 
 namespace {
-// Decode directly into the pipeline current row, including unaligned byte pairs.
+// 直接解码到流水线的当前行，允许输入的字节对从非对齐地址开始。
 void unpackGray(GraySource source, const uint8_t *src, uint8_t *dst, int width) {
     if (source == GraySource::GRAY8) {
         std::memcpy(dst, src, width);
     } else if (source == GraySource::YUYV || source == GraySource::UYVY) {
         const size_t offset = source == GraySource::UYVY;
         int x = 0;
-#if defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__) && defined(__ARMEL__)
-        // Select two Y bytes per word. memcpy also permits unaligned views.
-        const unsigned shift = 8 * offset;
+#if (defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__) && defined(__ARMEL__)) ||                \
+    (defined(MYCV_PACKED_ROWS) && defined(__BYTE_ORDER__) &&                                       \
+     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+        // 每个字提取两个亮度字节。用 memcpy 读取以支持非对齐视图。
+        auto unpack = [&](unsigned shift) {
 #pragma GCC unroll 4
-        for (; x <= width - 4; x += 4) {
-            uint32_t a, b;
-            std::memcpy(&a, src + 2 * size_t(x), 4);
-            std::memcpy(&b, src + 2 * size_t(x) + 4, 4);
-            a = (a >> shift) & 0x00ff00ffu;
-            b = (b >> shift) & 0x00ff00ffu;
-            const uint32_t packed = uint16_t(a | (a >> 8)) | ((b | (b >> 8)) << 16);
-            std::memcpy(dst + x, &packed, 4);
-        }
+            for (; x <= width - 4; x += 4) {
+                uint32_t a, b;
+                std::memcpy(&a, src + 2 * size_t(x), 4);
+                std::memcpy(&b, src + 2 * size_t(x) + 4, 4);
+                a = (a >> shift) & 0x00ff00ffu;
+                b = (b >> shift) & 0x00ff00ffu;
+                const uint32_t packed = uint16_t(a | (a >> 8)) | ((b | (b >> 8)) << 16);
+                std::memcpy(dst + x, &packed, 4);
+            }
+        };
+        if (offset)
+            unpack(8);
+        else
+            unpack(0);
 #endif
         for (; x < width; ++x)
             dst[x] = src[2 * size_t(x) + offset];
@@ -306,6 +313,10 @@ void RowPipeline::apply(const Stage &s, const uint8_t *a, const uint8_t *b, cons
 #endif
     switch (s.op) {
     case RowOp::Gaussian3:
+#if defined(MYCV_PACKED_ROWS) || (defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__))
+        if (s.binary)
+            return detail::gaussianMaskRow(a, b, c, size_.width, out, s.threshold, s.inverse);
+#endif
         return runFilter<RowOp::Gaussian3>(a, b, c, size_.width, out, s.binary, s.threshold,
                                            s.inverse);
     case RowOp::Erode3:

@@ -1,4 +1,4 @@
-# Inspect only symbols retained after --gc-sections.
+# 只检查链接器执行 --gc-sections 后保留的符号。
 execute_process(COMMAND "${NM}" --defined-only probe.elf OUTPUT_VARIABLE symbols
                 RESULT_VARIABLE result)
 if(NOT result EQUAL 0 OR NOT symbols MATCHES " _heap_end\n")

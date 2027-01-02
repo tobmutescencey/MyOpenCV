@@ -1,4 +1,4 @@
-"""Build and run F407 DWT benchmarks. Flash is overwritten only with --flash."""
+"""构建并运行 F407 DWT 基准测试。仅在指定 --flash 时覆盖闪存。"""
 import argparse
 import csv
 from pathlib import Path

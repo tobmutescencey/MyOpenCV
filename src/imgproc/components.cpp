@@ -117,9 +117,36 @@ void fixedRuns(const uint8_t *row, int width, const ComponentOptions &options, R
     auto foreground = [&](uint8_t value) { return (value > options.threshold) != options.dark; };
     const auto *end = row + width;
     for (auto p = row; p != end;) {
+#if defined(MYCV_PACKED_ROWS) || (defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__))
+        // 使用非反向固定阈值时，像素值为零的点始终属于背景。
+        if (!options.dark) {
+            while (end - p >= 16) {
+                uint32_t a, b, c, d;
+                std::memcpy(&a, p, 4);
+                std::memcpy(&b, p + 4, 4);
+                std::memcpy(&c, p + 8, 4);
+                std::memcpy(&d, p + 12, 4);
+                if (a | b | c | d) break;
+                p += 16;
+            }
+        }
+#endif
         auto start = std::find_if(p, end, foreground);
         if (start == end) break;
-        p = std::find_if_not(start + 1, end, foreground);
+        p = start + 1;
+#if defined(MYCV_PACKED_ROWS) || (defined(__ARM_FEATURE_SIMD32) && defined(__thumb2__))
+        // 存在连续亮像素时，阈值必小于 255。只跳过四个字节全为白色的完整字，
+        // 再逐字节定位亮区的准确终点。
+        if (!options.dark) {
+            while (end - p >= 4) {
+                uint32_t word;
+                std::memcpy(&word, p, 4);
+                if (word != UINT32_MAX) break;
+                p += 4;
+            }
+        }
+#endif
+        p = std::find_if_not(p, end, foreground);
         runs.push_back({int(start - row), int(p - row) - 1, 0});
     }
 }
@@ -164,7 +191,7 @@ template <class F> decltype(auto) dispatch(Mode mode, F fn) {
     case Mode::Full:
         return fn(Region<Mode::Full>{});
     }
-    throw std::runtime_error("MyOpenCV: invalid component mode");
+    MYCV_THROW(std::runtime_error("MyOpenCV: invalid component mode"));
 }
 
 template <class R> size_t requiredBytes(int width, const ComponentOptions &options) {
@@ -407,12 +434,16 @@ ComponentStream::ComponentStream(Size size, Workspace &workspace, ComponentVisit
     dispatch(options.mode, [&](auto r) {
         using S = Scanner<decltype(r)>;
         void *memory = pool_->allocate(sizeof(S), alignof(S));
+#ifdef MYCV_FAIL_STOP
+        scanner_ = new (memory) S(size, pool_, visit, context, options, true);
+#else
         try {
             scanner_ = new (memory) S(size, pool_, visit, context, options, true);
         } catch (...) {
             pool_->deallocate(memory, sizeof(S), alignof(S));
             throw;
         }
+#endif
     });
 }
 

@@ -1,11 +1,13 @@
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mycv/core/arithm.hpp>
 #include <mycv/core/buffer_schedule.hpp>
 #include <mycv/core/check.hpp>
+#include <mycv/graph/cost_model.hpp>
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/filter.hpp>
 #include <mycv/imgproc/row_pipeline.hpp>
@@ -93,6 +95,21 @@ struct GraphResources {
     bool fitsArena(size_t capacity) const noexcept { return arenaBytes <= capacity; }
 };
 
+enum class GraphRowMode { UNSUPPORTED, FRAME, LINEAR_STREAM, GRAPH_STREAM, TILED };
+enum class GraphRowPolicy { MIN_ARENA, PREFER_FRAME, STREAM_ONLY, MIN_COST };
+
+struct GraphRowPlan {
+    GraphRowMode mode = GraphRowMode::UNSUPPORTED;
+    GraphResources resources{};
+    bool fits = false;
+    size_t tileRows = 0, haloRows = 0; // 条带输入高度和单侧重叠半径，单位为行。
+    GraphCost cost{};
+};
+
+// MIN_COST 依次报告当前图的执行候选，包括超出预算的方案。
+// 计划引用仅在同步回调期间有效，如需保留请复制。
+using GraphCandidateVisitor = void (*)(const GraphRowPlan &, void *);
+
 template <size_t N> class ImageGraphStream;
 
 // 前 N 个计划条目为节点输出，后 N 个为各自的工作区。节点按数组顺序同步执行。
@@ -105,8 +122,103 @@ template <size_t N> class ImageGraphPlan {
                    std::initializer_list<size_t> outputs,
                    size_t budget = std::numeric_limits<size_t>::max(),
                    PlanningStrategy strategy = PlanningStrategy::FirstFit)
-        : input_(input), steps_(steps), layout_(compile(outputs, strategy)) {
+        : input_(input), steps_(steps), layout_(compile(outputs, strategy, {})) {
         if (layout_.bytes() > budget) MYCV_THROW(std::bad_alloc());
+    }
+
+    // 将相同纯算子的消费者重定向到首个等价节点。保留原始编号和所有指定输出，
+    // 避免两个保留结果共用可写存储。
+    static std::array<GraphStep, N>
+    eliminateCommonSubexpressions(std::array<GraphStep, N> steps,
+                                  std::initializer_list<size_t> outputs) {
+        std::array<bool, N> live{};
+        for (auto id : outputs)
+            live.at(id) = true;
+        for (size_t i = N; i-- > 0;) {
+            const auto &s = steps[i];
+            if (s.root()) continue;
+            MYCV_ASSERT(s.input_ < i && (s.op_ != Op::Subtract || s.right_ < i));
+            if (!live[i]) continue;
+            live[s.input_] = true;
+            if (s.op_ == Op::Subtract) live[s.right_] = true;
+        }
+        std::array<size_t, N> representative{};
+        for (size_t i = 0; i < N; ++i) {
+            if (!live[i]) continue;
+            auto &s = steps[i];
+            if (!s.root()) s.input_ = representative[s.input_];
+            if (s.op_ == Op::Subtract) s.right_ = representative[s.right_];
+            representative[i] = i;
+            for (size_t j = 0; j < i; ++j) {
+                const auto &t = steps[j];
+                if (live[j] && s.op_ == t.op_ && s.input_ == t.input_ && s.right_ == t.right_ &&
+                    s.kernel_.width == t.kernel_.width && s.kernel_.height == t.kernel_.height &&
+                    s.threshold_ == t.threshold_) {
+                    representative[i] = j;
+                    break;
+                }
+            }
+        }
+        return steps;
+    }
+
+    // 初始化时搜索融合边界，随后用相同参数和 MIN_COST 调用 planRows 或 runRows。
+    // 容量约束所选执行方式，整帧布局可能需要更多内存。
+    // 每张图最多 12 个可选切点时穷举组合，超过时只比较原切分与各单切点方案。
+    static ImageGraphPlan optimizeFusion(Size input, const std::array<GraphStep, N> &steps,
+                                         std::initializer_list<size_t> outputs, size_t capacity,
+                                         GraySource source = GraySource::BGR888,
+                                         const GraphCostModel &model = {},
+                                         PlanningStrategy strategy = PlanningStrategy::FirstFit,
+                                         bool enableCse = true) {
+        ImageGraphPlan best(input, steps, outputs, std::numeric_limits<size_t>::max(), strategy);
+        auto score = best.planRows(capacity, source, GraphRowPolicy::MIN_COST, model);
+        if (score.mode == GraphRowMode::UNSUPPORTED)
+            MYCV_THROW(std::invalid_argument("optimizeFusion: incompatible graph or input format"));
+
+        auto search = [&](const ImageGraphPlan &base, size_t firstTrial) {
+            std::array<size_t, N> edges{};
+            size_t count = 0;
+            for (size_t end = 0; end < N; ++end)
+                for (size_t j = base.segmentFirst_[end]; j < end; ++j)
+                    edges[count++] = j;
+
+            const bool exhaustive = count <= 12;
+            const size_t trials = exhaustive ? (size_t{1} << count) - 1 : count;
+            for (size_t trial = firstTrial; trial <= trials; ++trial) {
+                std::array<bool, N> cutAfter{};
+                if (exhaustive) {
+                    for (size_t j = 0; j < count; ++j)
+                        cutAfter[edges[j]] = (trial >> j) & 1;
+                } else if (trial) {
+                    cutAfter[edges[trial - 1]] = true;
+                }
+                ImageGraphPlan candidate(input, base.steps_, outputs, strategy, cutAfter);
+                const auto plan =
+                    candidate.planRows(capacity, source, GraphRowPolicy::MIN_COST, model);
+                if (!plan.fits) continue;
+                if (!score.fits || plan.cost.total() < score.cost.total() ||
+                    (plan.cost.total() == score.cost.total() &&
+                     plan.resources.arenaBytes < score.resources.arenaBytes)) {
+                    best = candidate;
+                    score = plan;
+                }
+            }
+        };
+        search(best, 1);
+        if (enableCse) {
+            const auto shared = eliminateCommonSubexpressions(steps, outputs);
+            for (size_t i = 0; i < N; ++i) {
+                if (shared[i].input_ != steps[i].input_ || shared[i].right_ != steps[i].right_) {
+                    const ImageGraphPlan base(input, shared, outputs,
+                                              std::numeric_limits<size_t>::max(), strategy);
+                    search(base, 0);
+                    break;
+                }
+            }
+        }
+        if (!score.fits) MYCV_THROW(std::bad_alloc());
+        return best;
     }
 
     const MemoryPlan<2 * N> &layout() const noexcept { return layout_; }
@@ -245,6 +357,111 @@ template <size_t N> class ImageGraphPlan {
         return ImageGraphStream<N>(*this, work, visit, context, options);
     }
 
+    // 预算只约束 arena。选择按各节点行号递增交付的执行方式，跨节点顺序未指定。
+    // 容量不足时返回最小候选及其需求，格式或算子不兼容时返回 UNSUPPORTED。
+    GraphRowPlan planRows(size_t capacity, GraySource source = GraySource::BGR888,
+                          GraphRowPolicy policy = GraphRowPolicy::MIN_ARENA,
+                          const GraphCostModel &model = {}, GraphCandidateVisitor inspect = nullptr,
+                          void *context = nullptr) const {
+        const auto type = graySourceType(source);
+        GraphRowPlan best;
+        if ((source == GraySource::YUYV || source == GraySource::UYVY) && input_.width % 2)
+            return best;
+        const bool byCost = policy == GraphRowPolicy::MIN_COST;
+        if (byCost && !model.valid())
+            MYCV_THROW(std::invalid_argument("expected finite nonnegative graph costs"));
+        auto consider = [&](GraphRowPlan candidate) {
+            if (byCost) {
+                candidate.cost = estimate(candidate, source, model);
+                if (inspect) inspect(candidate, context);
+            }
+            // 全部超预算时保留内存需求最小的方案。可行方案同分时优先选较小的 arena，
+            // 若仍相同则保留先出现的候选，确保结果可复现。
+            bool replace = candidate.resources.arenaBytes < best.resources.arenaBytes;
+            if (best.mode == GraphRowMode::UNSUPPORTED || candidate.fits != best.fits)
+                replace = best.mode == GraphRowMode::UNSUPPORTED || candidate.fits;
+            else if (byCost && candidate.fits && candidate.cost.total() != best.cost.total())
+                replace = candidate.cost.total() < best.cost.total();
+            else if (candidate.fits && policy == GraphRowPolicy::PREFER_FRAME)
+                replace = true;
+            if (replace) best = candidate;
+        };
+        if (source == GraySource::BGR888 && policy != GraphRowPolicy::STREAM_ONLY) {
+            const auto frame = frameRequirements();
+            consider({GraphRowMode::FRAME, frame, frame.fitsArena(capacity)});
+            if (best.fits && policy == GraphRowPolicy::PREFER_FRAME) return best;
+        }
+        if (!canStreamGraph()) {
+            if (best.mode != GraphRowMode::UNSUPPORTED) planTiles(capacity, policy, consider);
+            return best;
+        }
+
+        RowPipelineOptions options;
+        options.graySource = source;
+        auto stream = streamRequirements(options);
+        // runRows 接收完整的借用输入。单链与单段图流使用相同的行工作区。
+        stream.inputBytes = size_t(input_.width) * elemSize(type) * input_.height;
+        const bool linear = canStream();
+        if (linear) stream.executorObjectBytes = sizeof(RowPipeline);
+        consider({linear ? GraphRowMode::LINEAR_STREAM : GraphRowMode::GRAPH_STREAM, stream,
+                  stream.fitsArena(capacity)});
+        return best;
+    }
+
+    // 同步借用完整输入和独占 arena，二者不得重叠。行指针仅在回调期间有效。
+    // 回调抛错立即停止，已交付行不回滚。下次调用重新创建执行器。
+    GraphRowPlan runRows(const Mat &input, void *arena, size_t capacity, GraphRowVisitor visit,
+                         void *context = nullptr, GraySource source = GraySource::BGR888,
+                         GraphRowPolicy policy = GraphRowPolicy::MIN_ARENA,
+                         const GraphCostModel &model = {}) const {
+        MYCV_ASSERT(visit && !input.empty() && input.type == graySourceType(source) &&
+                    input.cols == input_.width && input.rows == input_.height);
+        const auto plan = planRows(capacity, source, policy, model);
+        if (plan.mode == GraphRowMode::UNSUPPORTED)
+            MYCV_THROW(std::invalid_argument("runRows: incompatible graph or input format"));
+        if (!plan.fits) MYCV_THROW(std::bad_alloc());
+        if (plan.mode == GraphRowMode::FRAME) {
+            const auto images = run(input, arena, capacity);
+            for (size_t i = 0; i < N; ++i)
+                if (keep_[i])
+                    for (int y = 0; y < images[i].rows; ++y)
+                        visit(i, y, images[i].ptr(y), images[i].cols, context);
+            return plan;
+        }
+
+        MYCV_ASSERT(arena);
+        const auto *base = static_cast<const uint8_t *>(arena);
+        const std::less_equal<const uint8_t *> before;
+        MYCV_ASSERT(
+            before(base + plan.resources.arenaBytes, input.data) ||
+            before(input.ptr(input.rows - 1) + size_t(input.cols) * elemSize(input.type), base));
+        if (plan.mode == GraphRowMode::TILED) {
+            runTiles(input, arena, plan, visit, context);
+            return plan;
+        }
+        Workspace work(arena, plan.resources.arenaBytes);
+        RowPipelineOptions options;
+        options.graySource = source;
+        if (plan.mode == GraphRowMode::LINEAR_STREAM) {
+            struct Sink {
+                GraphRowVisitor visit;
+                void *context;
+            } sink{visit, context};
+            auto forward = [](int y, const uint8_t *row, size_t width, void *ctx) {
+                auto &out = *static_cast<Sink *>(ctx);
+                out.visit(N - 1, y, row, width, out.context);
+            };
+            auto stream = makeStream(work, forward, &sink, options);
+            stream.pushRows(ConstImageView(input));
+            stream.finish();
+        } else {
+            auto stream = makeGraphStream(work, visit, context, options);
+            stream.pushRows(ConstImageView(input));
+            stream.finish();
+        }
+        return plan;
+    }
+
     // 仅保留指定输出，返回的 Mat 借用 arena，复用或释放前须读完。
     std::array<Mat, N> run(const Mat &bgr, void *arena, size_t capacity) const {
         MYCV_ASSERT(!bgr.empty() && bgr.type == U8C3 && bgr.cols == input_.width &&
@@ -305,6 +522,219 @@ template <size_t N> class ImageGraphPlan {
 
   private:
     friend class ImageGraphStream<N>;
+
+    GraphCost estimate(const GraphRowPlan &plan, GraySource source, const GraphCostModel &m) const {
+        const bool tiled = plan.mode == GraphRowMode::TILED;
+        const bool streaming =
+            plan.mode == GraphRowMode::GRAPH_STREAM || plan.mode == GraphRowMode::LINEAR_STREAM;
+        const size_t height = input_.height;
+        const size_t rows = tiled ? plan.tileRows : height;
+        GraphCost cost;
+        cost.tiles = 1;
+        if (tiled) {
+            // runTiles 将尾块连同重叠区域贴齐图像底部。
+            const size_t advance = rows - 2 * plan.haloRows - height % 2;
+            cost.tiles += (height - rows + advance - 1) / advance;
+            cost.dispatch = m.tileSetup * cost.tiles;
+        }
+        const double count = double(cost.tiles);
+        const double gray = source == GraySource::BGR888                               ? m.bgr
+                            : source == GraySource::GRAY8                              ? m.gray
+                            : source == GraySource::YUYV || source == GraySource::UYVY ? m.yuv422
+                                                                                       : m.rgb565;
+        // 同一行段可融合连续阈值。保留输出和分支会截断行段。
+        // 整帧模式也可直接融合灰度转换与二值化。
+        std::array<bool, N> merged{}, maskInput{};
+        for (size_t i = 0; i < N; ++i) {
+            if (!needed_[i]) continue;
+            const size_t first = streaming ? segmentFirst_[i] : starts_[i];
+            if (first == N) {
+                if (!streaming && steps_[i].op_ == Op::Binary && fused_[steps_[i].input_])
+                    merged[i] = true;
+                continue;
+            }
+            const auto &start = steps_[first];
+            bool mask = streaming && !start.root() && steps_[start.input_].op_ == Op::Binary;
+            for (size_t j = first; j <= i; ++j) {
+                const auto op = steps_[j].op_;
+                merged[j] = j != first && op == Op::Binary;
+                maskInput[j] = mask;
+                mask = op == Op::Binary || (mask && (op == Op::Erode3 || op == Op::Dilate3));
+            }
+        }
+        for (size_t i = 0; i < N; ++i) {
+            if (!needed_[i]) continue;
+            const auto &s = steps_[i];
+            const auto size = sizes_[i];
+            const double width = size.width;
+            const double h = size.height == input_.height ? rows : (rows + 1) / 2;
+            const double pixels = width * h * count;
+            const double original = width * size.height;
+            const bool threshold = i + 1 < N && merged[i + 1] && steps_[i + 1].input_ == i;
+            double weight = 0;
+            switch (s.op_) {
+            case Op::Gray:
+                // 处理打包格式时，unpackGray 需要单独执行阈值操作。
+                weight = gray + (threshold && source != GraySource::BGR888 ? m.binary : 0);
+                break;
+            case Op::Down:
+                weight = m.down;
+                break;
+            case Op::Blur:
+                weight = m.blur + m.blurEdge * (s.kernel_.width / width);
+                cost.compute += m.blurEdge * s.kernel_.height * width;
+                cost.repeated += m.blurEdge * s.kernel_.height * width * (count - 1);
+                break;
+            case Op::Gaussian3:
+                weight = threshold ? m.gaussianBinary : m.gaussian;
+                break;
+            case Op::Erode3:
+                weight = maskInput[i] && !threshold ? m.maskErode : m.erode;
+                break;
+            case Op::Dilate3:
+                weight = maskInput[i] && !threshold ? m.maskDilate : m.dilate;
+                break;
+            case Op::Binary:
+                weight = merged[i] ? 0 : m.binary;
+                break;
+            case Op::Subtract:
+                weight = m.subtract;
+                break;
+            }
+            cost.compute += original * weight;
+            cost.repeated += (pixels - original) * weight;
+
+            // 只统计计算图边界的逻辑读写量，实际总线流量可能不同。
+            if (s.root())
+                cost.transferBytes +=
+                    count * rows * input_.width * elemSize(graySourceType(source));
+            if (keep_[i]) cost.transferBytes += original;
+            if (streaming) {
+                if (segmentFirst_[i] != N) cost.dispatch += h * m.dispatchRow;
+                if (s.op_ == Op::Subtract) {
+                    cost.dispatch += 2 * h * m.dispatchRow;
+                    cost.transferBytes += 2 * pixels; // 等待队列各写入、读取一次。
+                }
+            } else {
+                if (layout_.lifetime(i).bytes) cost.transferBytes += pixels;
+                if (!s.root() && layout_.lifetime(s.input_).bytes) cost.transferBytes += pixels;
+                if (s.op_ == Op::Subtract) cost.transferBytes += pixels;
+                if (streamsAt(i)) cost.dispatch += count * h * m.dispatchRow;
+            }
+        }
+        cost.transfer = cost.transferBytes * m.transferByte;
+        if (m.cacheBytes && plan.resources.arenaBytes > m.cacheBytes)
+            cost.cache = cost.transferBytes * m.spillByte;
+        if (!std::isfinite(cost.total())) MYCV_THROW(std::overflow_error("graph cost overflow"));
+        return cost;
+    }
+
+    // 只有 Down 改变分辨率，并且总是直接读取外部图像。
+    // 将依赖半径统一换算成输入行数，汇合时取较大值。
+    size_t tileHalo() const {
+        std::array<size_t, N> radius{};
+        const size_t height = input_.height;
+        size_t halo = 0;
+        for (size_t i = 0; i < N; ++i) {
+            if (!needed_[i]) continue;
+            const auto &s = steps_[i];
+            size_t r = s.root() ? 0 : radius[s.input_];
+            const size_t scale = sizes_[i].height == input_.height ? 1 : 2;
+            switch (s.op_) {
+            case Op::Down:
+                r = 2;
+                break;
+            case Op::Blur:
+                r += scale * (s.kernel_.height / 2);
+                break;
+            case Op::Gaussian3:
+            case Op::Erode3:
+            case Op::Dilate3:
+                r += scale;
+                break;
+            case Op::Subtract:
+                r = std::max(r, radius[s.right_]);
+                break;
+            case Op::Gray:
+            case Op::Binary:
+                break;
+            }
+            radius[i] = std::min(r, height);
+            halo = std::max(halo, radius[i]);
+        }
+        return halo + halo % 2;
+    }
+
+    // 保留融合、裁剪和生命周期。全宽条带沿用整帧临时工作区上界，
+    // 只缩小实际存储的图像缓冲区。
+    ImageGraphPlan stripPlan(int height) const {
+        auto strip = *this;
+        strip.input_.height = height;
+        std::array<BufferLifetime, 2 * N> ranges{};
+        for (size_t i = 0; i < N; ++i) {
+            auto &size = strip.sizes_[i];
+            size.height = sizes_[i].height == input_.height ? height : height / 2 + height % 2;
+            ranges[i] = layout_.lifetime(i);
+            if (ranges[i].bytes) ranges[i].bytes = size_t(size.width) * size.height;
+            ranges[N + i] = layout_.lifetime(N + i);
+        }
+        strip.layout_ = MemoryPlan<2 * N>(ranges, PlanningStrategy::BestOfHeuristics);
+        return strip;
+    }
+
+    template <class Consider>
+    void planTiles(size_t capacity, GraphRowPolicy policy, Consider consider) const {
+        const size_t height = input_.height;
+        const size_t halo = tileHalo();
+        if (halo >= height / 2) return;
+        // 保持条带高度与图高奇偶性一致，使贴底的尾块也对齐降采样相位。
+        const size_t overlap = 2 * halo + height % 2;
+        for (size_t advance = 2; advance < height - overlap;) {
+            const size_t rows = advance + overlap;
+            auto r = stripPlan(int(rows)).frameRequirements();
+            r.inputBytes = size_t(input_.width) * height * 3;
+            r.executorObjectBytes = sizeof(ImageGraphPlan);
+            const bool fits = r.fitsArena(capacity);
+            consider({GraphRowMode::TILED, r, fits, rows, halo});
+            if (policy == GraphRowPolicy::MIN_ARENA ||
+                (!fits && policy == GraphRowPolicy::PREFER_FRAME))
+                break;
+            if (policy == GraphRowPolicy::MIN_COST) {
+                // 块数为 1 + floor((height - overlap - 1) / advance)。
+                // 每种块数只尝试最小偶数推进量。利用整数除法的商直接跳过
+                // 块数相同的整个区间，避免逐个扫描。
+                const size_t span = height - overlap - 1;
+                const size_t last = span / (span / advance);
+                advance = 2 * (last / 2 + 1);
+            } else {
+                advance *= 2;
+            }
+        }
+    }
+
+    void runTiles(const Mat &input, void *arena, const GraphRowPlan &plan, GraphRowVisitor visit,
+                  void *context) const {
+        const auto strip = stripPlan(int(plan.tileRows));
+        const size_t height = input_.height;
+        const size_t advance = plan.tileRows - 2 * plan.haloRows - height % 2;
+        for (size_t begin = 0; begin < height;) {
+            const size_t top =
+                std::min(begin > plan.haloRows ? begin - plan.haloRows : 0, height - plan.tileRows);
+            const size_t end =
+                top + plan.tileRows == height ? height : top + plan.haloRows + advance;
+            const auto view = input.roi({0, int(top), input_.width, int(plan.tileRows)});
+            const auto images = strip.run(view, arena, plan.resources.arenaBytes);
+            for (size_t i = 0; i < N; ++i) {
+                if (!keep_[i]) continue;
+                const size_t scale = sizes_[i].height == input_.height ? 1 : 2;
+                const size_t stop = (end + scale - 1) / scale;
+                for (size_t y = begin / scale; y < stop; ++y)
+                    visit(i, int(y), images[i].ptr(int(y - top / scale)), images[i].cols, context);
+            }
+            begin = end;
+        }
+    }
+
     // 规划与执行必须使用相同的深度优先分发顺序。
     void connectEdges(std::array<size_t, N + 1> &firstChild,
                       std::array<size_t, 2 * N> &sibling) const {
@@ -380,7 +810,7 @@ template <size_t N> class ImageGraphPlan {
     }
 
     // 只合并连续且同分辨率的单消费者链。分支点和需保留的结果结束当前段。
-    void groupRows(const std::array<size_t, N> &readers) {
+    void groupRows(const std::array<size_t, N> &readers, const std::array<bool, N> &cutAfter) {
         starts_.fill(N);
         segmentFirst_.fill(N);
         for (size_t first = 0; first < N;) {
@@ -391,8 +821,8 @@ template <size_t N> class ImageGraphPlan {
                 if (!needed_[end] || s.op_ == Op::Down || s.op_ == Op::Blur ||
                     s.op_ == Op::Subtract)
                     break;
-                if (end > first &&
-                    (s.root() || s.input_ != end - 1 || keep_[end - 1] || readers[end - 1] != 1))
+                if (end > first && (cutAfter[end - 1] || s.root() || s.input_ != end - 1 ||
+                                    keep_[end - 1] || readers[end - 1] != 1))
                     break;
                 RowOp op;
                 switch (s.op_) {
@@ -430,7 +860,13 @@ template <size_t N> class ImageGraphPlan {
         }
     }
 
-    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs, PlanningStrategy strategy) {
+    ImageGraphPlan(Size input, const std::array<GraphStep, N> &steps,
+                   std::initializer_list<size_t> outputs, PlanningStrategy strategy,
+                   const std::array<bool, N> &cutAfter)
+        : input_(input), steps_(steps), layout_(compile(outputs, strategy, cutAfter)) {}
+
+    MemoryPlan<2 * N> compile(std::initializer_list<size_t> outputs, PlanningStrategy strategy,
+                              const std::array<bool, N> &cutAfter) {
         MYCV_ASSERT(input_.width > 0 && input_.height > 0 && outputs.size());
         MYCV_ASSERT(size_t(input_.width) <= std::numeric_limits<size_t>::max() / 3 / input_.height);
         for (auto id : outputs)
@@ -454,14 +890,14 @@ template <size_t N> class ImageGraphPlan {
                 }
             }
         }
-        groupRows(readers);
+        groupRows(readers, cutAfter);
         const bool fuseGray = rowOperatorTraits(RowOp::BgrToGray).canFuseThreshold;
         for (size_t i = 0; i < N; ++i) {
             const auto &step = steps_[i];
             if (!needed_[i] || fused_[i] || streamsAt(i)) continue;
             const auto j = step.input_;
             if (fuseGray && step.op_ == Op::Binary && steps_[j].op_ == Op::Gray &&
-                readers[j] == 1 && !keep_[j])
+                readers[j] == 1 && !keep_[j] && !cutAfter[j])
                 fused_[j] = true;
         }
 

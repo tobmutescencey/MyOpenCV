@@ -34,3 +34,24 @@ void graphGrayThreshold(const Mat &src, Mat &dst, uint8_t threshold) {
         grayThresholdRow(src.ptr(y), dst.ptr(y), src.cols, accelerated, threshold, false);
 }
 } // namespace mycv::detail
+
+namespace mycv {
+bool GraphCostModel::valid() const noexcept {
+    for (double w : {bgr, gray, yuv422, rgb565, down, blur, blurEdge, gaussian, gaussianBinary,
+                     binary, subtract, erode, dilate, maskErode, maskDilate, transferByte,
+                     dispatchRow, tileSetup, spillByte})
+        if (!std::isfinite(w) || w < 0) return false;
+    return true;
+}
+
+GraphCostModel GraphCostModel::f407Vga() {
+    // 取自 platforms/stm32f407/vga-endurance-results.txt 中 prefix-long15 的字 17 至 21。
+    constexpr double pixels = 640 * 480;
+    GraphCostModel m;
+    m.yuv422 = 993079 / pixels;
+    m.gaussianBinary = 3682080 / pixels;
+    m.maskErode = 704745 / pixels;
+    m.maskDilate = 1508637 / pixels;
+    return m;
+}
+} // namespace mycv

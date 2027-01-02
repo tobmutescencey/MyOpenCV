@@ -13,7 +13,7 @@ MyOpenCV 的长期方向是资源受限平台上的视觉计算基础设施。�
 | 版本 | 计划 | 已有基础与待验证内容 |
 |---|---|---|
 | v0.2 Embedded Ready | MCU 部署、RGB565 与 YUV422 输入、DMA 双缓冲、无堆构建、内存与性能报告 | [F407 合成行输入](platform.md#stm32f407zgt6-裸机验证)已上板。真实相机、硬件双缓冲及 STM32H7 或 ESP32-S3 实机部署待验证 |
-| v0.3 Graph Optimizer | 自动融合与内存复用、分块执行、预算驱动调度、计算图可视化 | 已有[局部融合、裁剪与跨段共享](graph.md#多消费者逐行调度)。后续按预算选择合法执行方案，检查边界与生命周期 |
+| v0.3 Graph Optimizer | 自动融合与内存复用、分块执行、预算驱动调度、计算图可视化 | 已有[局部融合、裁剪与跨段共享](graph.md#多消费者逐行调度)。已支持[按 arena 预算选择整帧、单链流或图流](graph.md#按内存预算选择执行方式)。降采样和方框滤波图支持[全宽横条分块](graph.md#全宽横条分块)。[代价模型](graph.md#性能代价模型)已接入候选排序，支持[融合边界搜索与公共子表达式消除](graph.md#全局融合边界选择)，已有[桌面四组对照](benchmarks/graph-fusion.md)。更多设备标定及计算图可视化仍待实现 |
 | v0.4 Hardware Acceleration | 统一 HAL、NEON、ARM DSP、定点计算、硬件计数器分析 | 已有 [F407 DWT 分项与 DSP 对照](../platforms/stm32f407/README.md#二值掩膜优化复测)。统一接口及 ARM Linux 同机交替测量仍待完成 |
 | v0.5 Advanced Streaming | 流式 Canny、多尺度金字塔、特征提取、跨帧计算图、有界内存光流 | [Canny 和稀疏光流](optimizations.md)已有局部优化。需分别核算全局连通状态、跨帧存储与近似误差 |
 
@@ -45,13 +45,13 @@ MyOpenCV 的长期方向是资源受限平台上的视觉计算基础设施。�
 
 | 条件 | 下一步 | 验收依据 |
 |---|---|---|
-| 现有 F407，无摄像头 | 在[逐行连通域示例](../samples/row_pipeline.cpp)基础上接入质心统计，扩展长时间定时器测试 | 已知目标的面积、质心、首次输出行、容量不足和残帧恢复。统计有效帧、跳过行、时延分布和分配次数 |
+| 现有 F407，无摄像头 | [移动矩形质心检测](../platforms/stm32f407/README.md#移动矩形检测)已上板，下一步覆盖多目标、噪声和边界 | 已知目标的面积、质心、首次输出行、容量不足和残帧恢复。统计有效帧、跳过行、时延分布和分配次数 |
 | 有摄像头和匹配接口 | 在 F407 验证 DCMI、DMA 硬件双缓冲、帧同步和归还时机 | 记录帧序号、覆盖及丢帧、采集至输出的延迟与最坏缓冲占用 |
 | STM32H7 或 ESP32-S3 可用 | 按[设备验证计划](platform.md#嵌入式验证计划)移植最小链路 | 给出链接映射、栈峰值、设备缓冲、运行时开销、精度和稳态吞吐量 |
 
 **内存与调度回归**。保留 [7 行缓存与 3 行延迟](streaming.md#执行计划与内存预算)的单链测试，以及分支、汇合排空和重置测试。[桌面 P2 对照](benchmarks/graph-p2.md)中形态学梯度图的流式工作区峰值从 9,080 B 降至 6,520 B。含双输入汇合的规划递归栈仍需在设备上单独测量。
 
-**桌面回归**。2027-01-02 工作区的 x86-64 Clang Release 通过 64/64，含 OpenCV 对照及 [test_gray_source](../tests/test_gray_source.cpp)。测试数量随构建选项、依赖和源码版本变化。
+**桌面回归**。2027-01-02 工作区的 x86-64 Clang Release 通过 66/66，含[预算调度](../tests/test_graph_schedule.cpp)、[代价模型](../tests/test_graph_cost.cpp)、OpenCV 对照及 [test_gray_source](../tests/test_gray_source.cpp)。测试数量随构建选项、依赖和源码版本变化。
 
 **历史回归**。此前在 x86-64、GCC 15.2、关闭 GUI 和 FFmpeg 的配置下，以 `OMP_NUM_THREADS=2` 运行 `ctest --test-dir <构建目录> -j5 --output-on-failure`。Release（含 OpenCV 对拍）77/77，关闭 SIMD 和 OpenMP 的 Release 62/62，启用内存统计和 ASan、UBSan、float-cast-overflow 的 Debug 63/63。后两组关闭 OpenCV 对拍，Debug 关闭 OpenMP。三组均覆盖[随机图与故障恢复](graph.md#回归验证)和[布局策略对照](core.md#静态内存规划)。这三组桌面回归均未计入设备栈和直接 C 分配。
 

@@ -85,7 +85,7 @@ mycv_test(test_gray_source test_gray_source.cpp)
 mycv_test(test_workspace test_workspace.cpp)
 
 # 分配计数器只链接到下列独立进程，不影响库、应用和计时基准。
-foreach(name IN ITEMS graph_random graph_stream image_graph row_allocations)
+foreach(name IN ITEMS graph_random graph_stream graph_cost graph_schedule image_graph row_allocations)
   mycv_test(test_${name} test_${name}.cpp)
   target_sources(test_${name} PRIVATE allocation_counter.cpp)
 endforeach()

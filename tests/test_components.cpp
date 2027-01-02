@@ -102,7 +102,80 @@ static void checkMemoryBounds() {
     CHECK_THROWS(componentMemory({9, 0}));
 }
 
+// Exercise the MCU pipeline with padded YUYV rows. Compare against full-frame
+// operators and a pixel flood fill independent of the streaming run scanner.
+static void checkVgaTargets() {
+    constexpr Size size{640, 480};
+    using Op = RowOp;
+    const std::initializer_list<RowStep> steps{
+        {Op::BgrToGray}, {Op::Gaussian3}, {Op::Binary, 110}, {Op::Erode3}, {Op::Dilate3}};
+    RowPipelineOptions options;
+    options.graySource = GraySource::YUYV;
+    ComponentOptions config;
+    config.mode = ComponentMode::Centroid;
+    std::vector<uint8_t> filters(planRowPipeline(size, steps, options).workspaceBytes + 1);
+    std::vector<uint8_t> regions(componentStreamWorkspaceBytes(size, config) + 1);
+    Workspace filterSpace(filters.data() + 1, filters.size() - 1);
+    Workspace regionSpace(regions.data() + 1, regions.size() - 1);
+    std::vector<ComponentStats> actual;
+    ComponentStream components(
+        size, regionSpace,
+        [](const ComponentStats &s, void *ctx) {
+            static_cast<std::vector<ComponentStats> *>(ctx)->push_back(s);
+        },
+        &actual, config);
+    RowPipeline stream(
+        size, steps, filterSpace,
+        [](int, const uint8_t *row, size_t bytes, void *ctx) {
+            static_cast<ComponentStream *>(ctx)->pushRow(row, bytes);
+        },
+        &components, options);
+    const auto kernel = getStructuringElement(MORPH_RECT, {3, 3});
+    std::mt19937 rng(407);
+    for (int frame = 0; frame < 5; ++frame) {
+        Mat gray(size.height, size.width, U8C1);
+        auto image = Mat::zeros(size.height, size.width + 5, U8C2)
+                         .roi({1, 0, size.width, size.height});
+        for (int y = 0; y < size.height; ++y) {
+            auto *row = image.ptr(y);
+            for (int x = 0; x < size.width; ++x) {
+                // Grid touching top and left edges, impulse noise, dense texture,
+                // empty frame and all-white frame (last-row flush).
+                bool bright = x % 32 < 10 && y % 24 < 8;
+                if (frame == 1 && rng() % 20 == 0) bright = !bright;
+                if (frame == 2) bright = rng() % 2;
+                if (frame >= 3) bright = frame == 4;
+                gray.ptr(y)[x] = row[2 * x] = bright ? 235 : 16;
+                row[2 * x + 1] = uint8_t(rng());
+            }
+        }
+        auto mask = threshold(gaussianBlur(gray, {3, 3}), 110, 255, THRESH_BINARY);
+        auto expected = reference(dilate(erode(mask, kernel), kernel), 8);
+        if (frame == 0) CHECK(expected.size() == 400);
+        actual.clear();
+        components.reset();
+        stream.reset();
+        for (int y = 0; y < size.height; ++y)
+            stream.pushRow(image.ptr(y), 2 * size.width);
+        stream.finish();
+        components.finish();
+        auto less = [](const ComponentStats &a, const ComponentStats &b) {
+            return std::make_tuple(key(a), a.cx, a.cy) < std::make_tuple(key(b), b.cx, b.cy);
+        };
+        std::sort(actual.begin(), actual.end(), less);
+        std::sort(expected.begin(), expected.end(), less);
+        CHECK(actual.size() == expected.size());
+        for (size_t i = 0; i < std::min(actual.size(), expected.size()); ++i) {
+            CHECK(key(actual[i]) == key(expected[i]));
+            // All coordinate sums fit exactly in a double before division.
+            CHECK(actual[i].cx == expected[i].cx && actual[i].cy == expected[i].cy);
+        }
+        CHECK(filterSpace.allocations() == 0 && regionSpace.allocations() == 0);
+    }
+}
+
 int main() {
+    checkVgaTargets();
     checkMemoryBounds();
     std::mt19937 rng(71);
     for (int connectivity : {4, 8}) {

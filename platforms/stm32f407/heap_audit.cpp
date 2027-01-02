@@ -1,8 +1,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// One counter per phase. Count at the C allocator boundary so new -> malloc
-// is a single request. The linker wraps the allocation entry points below.
+// 每个阶段单独计数。在 C 分配器入口统计，避免重复计算 new 转调 malloc 的请求。
+// 链接器包装下列分配入口。
 extern "C" {
 volatile uint32_t heapAudit[6] __attribute__((section(".audit")));
 volatile uint32_t heapPhase;
@@ -37,7 +37,7 @@ GUARD(_memalign_r, (void *, size_t, size_t), ())
 }
 
 #ifdef PROBE_NO_HEAP
-// libstdc++ is built with exceptions even for -fno-exceptions clients.
+// 即使调用方使用 -fno-exceptions，预编译的 libstdc++ 仍启用了异常支持。
 extern "C" {
 [[noreturn]] void __wrap__ZSt20__throw_length_errorPKc(const char *) { probeStop(0xa0 + heapPhase); }
 [[noreturn]] void __wrap__ZSt24__throw_out_of_range_fmtPKcz(const char *, ...) {

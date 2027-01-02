@@ -6,6 +6,8 @@
 
 | 需要验证的内容 | 报告与数据 |
 |---|---|
+| 预算内按估算代价选择执行路径 | [桌面策略对照](graph-cost.md) · [三轮原始数据](graph-cost.txt) |
+| 融合边界搜索与公共子表达式消除 | [单核四组对照](graph-fusion.md) · [三轮原始数据](graph-fusion.txt) |
 | F407 定时器输入、丢帧恢复和 SRAM 预留 | [固定行频实测](../../platforms/stm32f407/README.md#定时器模拟连续采集) · [原始报告](../../platforms/stm32f407/paced-results.txt) · [存储明细](../performance.md#f407-定时器固件的内存核算) |
 | F407 启动分配与双缓冲 | [零堆对照](../../platforms/stm32f407/README.md#零堆构建) · [DMA 自检](../../platforms/stm32f407/README.md#dma-双缓冲自检) |
 | F407 历史分项基准 | [编译选项](../../platforms/stm32f407/benchmark.md) · [视觉内核](../../platforms/stm32f407/mask-kernels.md) · [回调求和](../../platforms/stm32f407/dsp-sum.md) · [输入格式](../../platforms/stm32f407/README.md#逐行输入格式实测) |

@@ -18,6 +18,9 @@
 #include <cstring>
 #endif
 
+#ifdef PROBE_TARGET
+#include "target.hpp"
+#endif
 using namespace mycv;
 
 struct Report {
@@ -50,6 +53,7 @@ static void phase(uint32_t) {}
 #endif
 
 namespace {
+#ifndef PROBE_TARGET
 enum Node { Gray, Smooth, Mask, Eroded, Bright, Wide, Count };
 #ifndef PROBE_SOURCE
 #define PROBE_SOURCE BGR888
@@ -100,7 +104,53 @@ void collect(size_t node, int, const uint8_t *row, size_t width, void *context) 
         out.sum += row[x];
 }
 
+#endif
+
 uint32_t runGraph() {
+#ifdef PROBE_TARGET
+    constexpr Size size{scene::width, scene::height};
+    using Step = GraphStep;
+    const std::array steps{Step::gray(), Step::gaussian3(0), Step::binary(1, 110),
+                           Step::erode3(2), Step::dilate3(3)};
+    const ImageGraphPlan graph(size, steps, {4});
+    RowPipelineOptions options;
+    options.graySource = GraySource::YUYV;
+    ComponentOptions config;
+    config.mode = ComponentMode::Centroid;
+    alignas(64) static std::array<std::byte, 8192 * scene::scale> filter;
+    alignas(64) static std::array<std::byte, 16384 * scene::scale> regions;
+    const auto a = graph.rowPlan(4, options).workspaceBytes;
+    const auto b = componentStreamMemory(size, config).workspaceBytes;
+    report.budget = a + b;
+    if (a > filter.size() || b > regions.size()) return 2;
+    Workspace work(filter.data(), a), pool(regions.data(), b);
+    detection::Result stats;
+    phase(2);
+    ComponentStream components(size, pool, detection::Result::accept, &stats, config);
+    auto forward = [](int, const uint8_t *row, size_t bytes, void *ctx) {
+#if defined(PROBE_VGA) && defined(MYCV_ROW_PROFILE)
+        profile::Timer timer{profile::Callback};
+#endif
+        static_cast<ComponentStream *>(ctx)->pushRow(row, bytes);
+    };
+    auto stream = graph.makeStream(work, forward, &components, options);
+    report.graphBytes = sizeof graph;
+    report.streamBytes = sizeof stream + sizeof components;
+    auto validate = [&](unsigned frame) {
+        report.peak = work.peakBytes() + pool.peakBytes();
+        if (!stats.matches(frame) || report.peak > report.budget) return false;
+        const auto &obj = stats.object;
+        report.rows[0] = frame;
+        report.rows[1] = obj.pixels;
+        report.rows[2] = obj.bounds.x;
+        report.rows[3] = obj.bounds.y;
+        report.sums[0] = obj.bounds.width;
+        report.sums[1] = obj.bounds.height;
+        report.sums[2] = uint32_t(obj.cx * 2);
+        report.sums[3] = uint32_t(obj.cy * 2);
+        return true;
+    };
+#else
     using Step = GraphStep;
     const std::array steps{Step::gray(), Step::gaussian3(Gray), Step::binary(Smooth, 110),
                            Step::erode3(Mask), Step::binary(Smooth, 180), Step::dilate3(Mask)};
@@ -121,7 +171,7 @@ uint32_t runGraph() {
     phase(2);
     auto stream = graph.makeGraphStream(work, collect, stats.data(), options);
     report.streamBytes = sizeof stream;
-    auto validate = [&] {
+    auto validate = [&](unsigned) {
         report.peak = work.peakBytes();
         bool valid = report.peak <= report.budget;
         for (size_t i = 0; i < outputs.size(); ++i) {
@@ -132,8 +182,29 @@ uint32_t runGraph() {
         }
         return valid;
     };
+#endif
 #ifdef PROBE_PACED
     if (!paced::rows.selfTest()) return 8;
+#ifdef PROBE_VGA
+    // 在不受 TIM2 抢占的情况下测量一帧同步执行的开销。
+    // 同步测量与定时输入试验分别计数，行数和帧数也分开统计。
+    phase(3);
+    for (auto &part : profile::ticks) part = 0;
+    for (unsigned y = 0; y < scene::height; ++y) {
+        {
+            profile::Timer timer{profile::Input};
+            if (!paced::rows.copy(y)) return 10;
+        }
+        stream.pushRow(paced::rows.data(y), scene::bytes);
+    }
+    stream.finish();
+    {
+        profile::Timer timer{profile::Callback};
+        components.finish();
+    }
+    if (!validate(0)) return 3;
+    for (int i = 0; i < profile::Count; ++i) report.parts[i] = profile::ticks[i];
+#endif
     for (unsigned test = 0; test < 5; ++test) {
         paced::start(test);
         auto &trial = *paced::trial;
@@ -141,6 +212,9 @@ uint32_t runGraph() {
         for (unsigned frame = 0; frame < trial.frames; ++frame) {
             phase(frame || test ? 4 : 3);
             stats = {};
+#ifdef PROBE_TARGET
+            components.reset();
+#endif
             stream.reset();
             const auto start = cycles();
             const bool intact = paced::feed(stream, frame, test == 4 && frame == 1);
@@ -150,11 +224,14 @@ uint32_t runGraph() {
             }
             if (!intact) {
                 lost = true;
-                continue; // Never drain or commit an incomplete frame.
+                continue; // 帧不完整时跳过排空和提交。
             }
             stream.finish();
+#ifdef PROBE_TARGET
+            components.finish();
+#endif
             const auto elapsed = cycles() - start;
-            if (!validate()) {
+            if (!validate(frame)) {
                 paced::stop();
                 return 3;
             }
@@ -170,6 +247,28 @@ uint32_t runGraph() {
         paced::stop();
         if (trial.valid + trial.dropped != trial.frames) return 13;
         if (test == 4 && (trial.dropped != 1 || trial.recovered != 1)) return 14;
+    }
+#elif defined(PROBE_TARGET)
+    scene::Image image;
+    image.init();
+    for (unsigned frame = 0; frame < 10000; ++frame) {
+        stats = {};
+        components.reset();
+        stream.reset();
+        // 在连通域回调后丢弃本帧，下一帧验证复位是否生效。
+        if (frame == 1) {
+            for (unsigned y = 0; y < 100; ++y)
+                stream.pushRow(image.row(y), scene::bytes);
+            if (stats.count != 1) return 14;
+            stats = {};
+            components.reset();
+            stream.reset();
+        }
+        for (unsigned y = 0; y < scene::height; ++y)
+            stream.pushRow(image.row(frame * scene::height + y), scene::bytes);
+        stream.finish();
+        components.finish();
+        if (!validate(frame)) return 3;
     }
 #else
 #ifdef PROBE_DMA
@@ -212,7 +311,7 @@ uint32_t runGraph() {
 #ifdef MYCV_ROW_PROFILE
         for (int i = 0; i < profile::Count; ++i) report.parts[i] = profile::ticks[i];
 #endif
-        if (!validate()) return 3;
+        if (!validate(frame)) return 3;
 #ifdef PROBE_DMA
         if (elapsed < dma::stats.minFrame) dma::stats.minFrame = elapsed;
         if (elapsed > dma::stats.maxFrame) dma::stats.maxFrame = elapsed;
@@ -238,8 +337,8 @@ extern "C" __attribute__((noinline)) void probeDone(uint32_t status) {
 }
 
 #ifdef MYCV_ROW_PROFILE
-// Run outside the measured frames. Exercise every threshold, all byte values,
-// both polarities, an unaligned start, in-place writes and a three-byte tail.
+// 在计时区间外自测，遍历所有阈值、字节取值和两种极性，
+// 并覆盖非对齐起始地址、原地写入和末尾剩余三个字节的情况。
 static bool checkThreshold() {
     alignas(4) uint8_t row[261]{};
     for (unsigned t = 0; t < 256; ++t) {
@@ -256,7 +355,7 @@ static bool checkThreshold() {
     return true;
 }
 
-// STM32F407, 3.3 V, reset clock HSI. RM0090, RCC/PWR/FLASH.
+// STM32F407，供电 3.3 V，复位时使用 HSI。参见 RM0090 的 RCC、PWR 和 FLASH 章节。
 static bool enablePll() {
     constexpr uintptr_t rcc = 0x40023800;
     auto waitFor = [](uintptr_t addr, uint32_t mask, uint32_t value) {
@@ -264,13 +363,13 @@ static bool enablePll() {
             if ((reg(addr) & mask) == value) return true;
         return false;
     };
-    reg(rcc + 0x40) |= 1u << 28; // PWREN
+    reg(rcc + 0x40) |= 1u << 28; // 置位 PWREN，使能电源接口时钟。
     if (!waitFor(rcc + 0x40, 1u << 28, 1u << 28)) return false;
-    reg(0x40007000) |= 1u << 14; // voltage scale 1
-    reg(0x40023c00) = 0x705; // ART prefetch, I/D cache, 5 wait states
+    reg(0x40007000) |= 1u << 14; // 电压调节器设为档位 1。
+    reg(0x40023c00) = 0x705; // 启用 ART 预取及指令、数据缓存，设置 5 个等待周期。
     if (!waitFor(0x40023c00, 0x707, 0x705)) return false;
-    reg(rcc + 8) = (5u << 10) | (4u << 13); // APB1 /4, APB2 /2
-    reg(rcc + 4) = 16u | (336u << 6) | (7u << 24); // HSI /16 *336 /2
+    reg(rcc + 8) = (5u << 10) | (4u << 13); // APB1 四分频，APB2 二分频。
+    reg(rcc + 4) = 16u | (336u << 6) | (7u << 24); // HSI 经 16 分频、336 倍频后再二分频。
     reg(rcc) |= 1u << 24;
     if (!waitFor(rcc, 1u << 25, 1u << 25)) return false;
     reg(rcc + 8) |= 2;

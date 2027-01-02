@@ -19,6 +19,7 @@
 #include <mycv/features2d/features2d.hpp>
 #include <mycv/features2d/planar.hpp>
 
+#include <mycv/graph/cost_model.hpp>
 #include <mycv/graph/image_graph.hpp>
 #include <mycv/imgproc/color.hpp>
 #include <mycv/imgproc/components.hpp>

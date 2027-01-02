@@ -14,7 +14,7 @@
 
 namespace mycv {
 using namespace filter_detail;
-// BORDER_REFLECT_101: gfedcb|abcdefgh|gfedcba
+// BORDER_REFLECT_101 镜像扩展不重复边缘像素，示意为 gfedcb|abcdefgh|gfedcba。
 int borderInterpolate(int64_t i, int n, BorderType border) {
     MYCV_ASSERT(n > 0 && (border == BORDER_REPLICATE || border == BORDER_REFLECT_101));
     if (n == 1) return 0;

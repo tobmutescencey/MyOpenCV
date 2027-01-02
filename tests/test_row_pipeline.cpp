@@ -1,3 +1,4 @@
+#include "../src/imgproc/mask_row.hpp"
 #include "test_utils.hpp"
 #include <algorithm>
 #include <cstring>
@@ -282,7 +283,60 @@ static void checkComponents() {
     }
 }
 
+static void checkPackedGaussianMask() {
+    uint32_t seed = 37;
+    for (int w : {1, 2, 3, 4, 5, 6, 7, 8, 9, 63, 64, 65, 640, 641}) {
+        std::vector<uint8_t> rows[3];
+        for (auto &row : rows) {
+            row.resize(w + 2);
+            for (auto &pixel : row) {
+                seed = seed * 1664525u + 1013904223u;
+                pixel = uint8_t(seed >> 24);
+            }
+        }
+        for (bool reflected : {false, true}) {
+            for (int t = 0; t <= 255; ++t)
+                for (bool inverse : {false, true}) {
+                    auto out = rows[0];
+                    auto *dst = out.data() + 1;
+                    const auto *bottom = reflected ? dst : rows[2].data() + 1;
+                    detail::gaussianMaskRow(dst, rows[1].data() + 1, bottom, w, dst,
+                                            uint8_t(t), inverse);
+                    CHECK(out.front() == rows[0].front() && out.back() == rows[0].back());
+                    for (int x = 0; x < w; ++x) {
+                        int sum = 0;
+                        for (int y = 0; y < 3; ++y) {
+                            const auto *r = rows[reflected && y == 2 ? 0 : y].data() + 1;
+                            const int l = x ? x - 1 : std::min(1, w - 1);
+                            const int h = x + 1 < w ? x + 1 : std::max(0, w - 2);
+                            sum += (y == 1 ? 2 : 1) * (r[l] + 2 * r[x] + r[h]);
+                        }
+                        CHECK(dst[x] == ((((sum + 8) / 16 > t) != inverse) ? 255 : 0));
+                    }
+                }
+        }
+    }
+}
+
+static void checkErosionPrefix() {
+    for (int w : {16, 19, 20, 21, 32, 35, 36, 64, 640, 641}) {
+        std::vector<uint8_t> mid(w), bottom(w, 255);
+        for (int start = 0; start <= w; ++start) {
+            std::fill(mid.begin(), mid.begin() + start, 0);
+            std::fill(mid.begin() + start, mid.end(), 255);
+            std::vector<uint8_t> top(w + 2, 255);
+            auto *dst = top.data() + 1;
+            detail::maskMorphRow<true>(dst, mid.data(), bottom.data(), w, dst);
+            CHECK(top.front() == 255 && top.back() == 255);
+            for (int x = 0; x < w; ++x)
+                CHECK(dst[x] == (start == 0 || x > start ? 255 : 0));
+        }
+    }
+}
+
 int main() {
+    checkErosionPrefix();
+    checkPackedGaussianMask();
     checkTraits();
     checkGrayThreshold();
     checkBorrowedPipeline();

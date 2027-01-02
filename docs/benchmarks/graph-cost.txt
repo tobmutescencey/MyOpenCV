@@ -1,0 +1,84 @@
+Run 1
+frame  fits arena= 79143 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=384000 dispatch=7680 cache=0 score=2542080
+linear fits arena=  2343 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=307200 dispatch=7680 cache=0 score=2465280
+prefer_frame frame rows=0 measured us: p50=74.52 p95=76.23 p99=77.32
+min_cost linear rows=0 measured us: p50=73.13 p95=75.13 p99=77.00
+frame  over arena= 43520 rows=  0 tiles=  1 compute=769400 repeat=0 transfer=307200 dispatch=0 cache=0 score=1076600
+tiled  fits arena=  7840 rows= 14 tiles=114 compute=769400 repeat=4432990 transfer=1934400 dispatch=29184 cache=0 score=7165974
+tiled  fits arena=  8000 rows= 16 tiles= 57 compute=769400 repeat=2196880 transfer=1113600 dispatch=14592 cache=0 score=4094472
+tiled  fits arena=  8160 rows= 18 tiles= 38 compute=769400 repeat=1451510 transfer=840000 dispatch=9728 cache=0 score=3070638
+tiled  fits arena=  8320 rows= 20 tiles= 29 compute=769400 repeat=1111250 transfer=715200 dispatch=7424 cache=0 score=2603274
+tiled  fits arena=  8640 rows= 22 tiles= 23 compute=769400 repeat=869465 transfer=626400 dispatch=5888 cache=0 score=2271153
+tiled  fits arena=  8960 rows= 24 tiles= 19 compute=769400 repeat=706140 transfer=566400 dispatch=4864 cache=0 score=2046804
+tiled  fits arena=  9280 rows= 26 tiles= 17 compute=769400 repeat=659705 transfer=549600 dispatch=4352 cache=0 score=1983057
+tiled  fits arena=  9600 rows= 28 tiles= 15 compute=769400 repeat=587650 transfer=523200 dispatch=3840 cache=0 score=1884090
+tiled  fits arena=  9920 rows= 30 tiles= 13 compute=769400 repeat=489975 transfer=487200 dispatch=3328 cache=0 score=1749903
+tiled  fits arena= 10240 rows= 32 tiles= 12 compute=769400 repeat=469960 transfer=480000 dispatch=3072 cache=0 score=1722432
+tiled  fits arena= 10560 rows= 34 tiles= 11 compute=769400 repeat=437135 transfer=468000 dispatch=2816 cache=0 score=1677351
+tiled  fits arena= 10880 rows= 36 tiles= 10 compute=769400 repeat=391500 transfer=451200 dispatch=2560 cache=0 score=1614660
+tiled  fits arena= 11200 rows= 38 tiles=  9 compute=769400 repeat=333055 transfer=429600 dispatch=2304 cache=0 score=1534359
+tiled  fits arena= 11840 rows= 42 tiles=  8 compute=769400 repeat=313040 transfer=422400 dispatch=2048 cache=0 score=1506888
+tiled  fits arena= 12480 rows= 46 tiles=  7 compute=769400 repeat=267405 transfer=405600 dispatch=1792 cache=0 score=1444197
+tiled  fits arena= 13120 rows= 50 tiles=  6 compute=769400 repeat=196150 transfer=379200 dispatch=1536 cache=0 score=1346286
+tiled  fits arena= 14400 rows= 58 tiles=  5 compute=769400 repeat=163325 transfer=367200 dispatch=1280 cache=0 score=1301205
+tiled  fits arena= 16320 rows= 70 tiles=  4 compute=769400 repeat=130500 transfer=355200 dispatch=1024 cache=0 score=1256124
+tiled  fits arena= 19200 rows= 88 tiles=  3 compute=769400 repeat=78460 transfer=336000 dispatch=768 cache=0 score=1184628
+tiled  over arena= 25280 rows=126 tiles=  2 compute=769400 repeat=39230 transfer=321600 dispatch=512 cache=0 score=1130742
+prefer_frame tiled rows=76 measured us: p50=111.31 p95=113.85 p99=114.62
+min_cost tiled rows=88 measured us: p50=96.99 p95=99.29 p99=100.83
+Run 2
+frame  fits arena= 79143 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=384000 dispatch=7680 cache=0 score=2542080
+linear fits arena=  2343 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=307200 dispatch=7680 cache=0 score=2465280
+prefer_frame frame rows=0 measured us: p50=74.45 p95=77.23 p99=79.23
+min_cost linear rows=0 measured us: p50=73.00 p95=75.18 p99=76.32
+frame  over arena= 43520 rows=  0 tiles=  1 compute=769400 repeat=0 transfer=307200 dispatch=0 cache=0 score=1076600
+tiled  fits arena=  7840 rows= 14 tiles=114 compute=769400 repeat=4432990 transfer=1934400 dispatch=29184 cache=0 score=7165974
+tiled  fits arena=  8000 rows= 16 tiles= 57 compute=769400 repeat=2196880 transfer=1113600 dispatch=14592 cache=0 score=4094472
+tiled  fits arena=  8160 rows= 18 tiles= 38 compute=769400 repeat=1451510 transfer=840000 dispatch=9728 cache=0 score=3070638
+tiled  fits arena=  8320 rows= 20 tiles= 29 compute=769400 repeat=1111250 transfer=715200 dispatch=7424 cache=0 score=2603274
+tiled  fits arena=  8640 rows= 22 tiles= 23 compute=769400 repeat=869465 transfer=626400 dispatch=5888 cache=0 score=2271153
+tiled  fits arena=  8960 rows= 24 tiles= 19 compute=769400 repeat=706140 transfer=566400 dispatch=4864 cache=0 score=2046804
+tiled  fits arena=  9280 rows= 26 tiles= 17 compute=769400 repeat=659705 transfer=549600 dispatch=4352 cache=0 score=1983057
+tiled  fits arena=  9600 rows= 28 tiles= 15 compute=769400 repeat=587650 transfer=523200 dispatch=3840 cache=0 score=1884090
+tiled  fits arena=  9920 rows= 30 tiles= 13 compute=769400 repeat=489975 transfer=487200 dispatch=3328 cache=0 score=1749903
+tiled  fits arena= 10240 rows= 32 tiles= 12 compute=769400 repeat=469960 transfer=480000 dispatch=3072 cache=0 score=1722432
+tiled  fits arena= 10560 rows= 34 tiles= 11 compute=769400 repeat=437135 transfer=468000 dispatch=2816 cache=0 score=1677351
+tiled  fits arena= 10880 rows= 36 tiles= 10 compute=769400 repeat=391500 transfer=451200 dispatch=2560 cache=0 score=1614660
+tiled  fits arena= 11200 rows= 38 tiles=  9 compute=769400 repeat=333055 transfer=429600 dispatch=2304 cache=0 score=1534359
+tiled  fits arena= 11840 rows= 42 tiles=  8 compute=769400 repeat=313040 transfer=422400 dispatch=2048 cache=0 score=1506888
+tiled  fits arena= 12480 rows= 46 tiles=  7 compute=769400 repeat=267405 transfer=405600 dispatch=1792 cache=0 score=1444197
+tiled  fits arena= 13120 rows= 50 tiles=  6 compute=769400 repeat=196150 transfer=379200 dispatch=1536 cache=0 score=1346286
+tiled  fits arena= 14400 rows= 58 tiles=  5 compute=769400 repeat=163325 transfer=367200 dispatch=1280 cache=0 score=1301205
+tiled  fits arena= 16320 rows= 70 tiles=  4 compute=769400 repeat=130500 transfer=355200 dispatch=1024 cache=0 score=1256124
+tiled  fits arena= 19200 rows= 88 tiles=  3 compute=769400 repeat=78460 transfer=336000 dispatch=768 cache=0 score=1184628
+tiled  over arena= 25280 rows=126 tiles=  2 compute=769400 repeat=39230 transfer=321600 dispatch=512 cache=0 score=1130742
+prefer_frame tiled rows=76 measured us: p50=111.27 p95=114.75 p99=116.34
+min_cost tiled rows=88 measured us: p50=97.06 p95=100.17 p99=101.51
+Run 3
+frame  fits arena= 79143 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=384000 dispatch=7680 cache=0 score=2542080
+linear fits arena=  2343 rows=  0 tiles=  1 compute=2150400 repeat=0 transfer=307200 dispatch=7680 cache=0 score=2465280
+prefer_frame frame rows=0 measured us: p50=75.49 p95=77.89 p99=79.22
+min_cost linear rows=0 measured us: p50=72.34 p95=75.15 p99=76.64
+frame  over arena= 43520 rows=  0 tiles=  1 compute=769400 repeat=0 transfer=307200 dispatch=0 cache=0 score=1076600
+tiled  fits arena=  7840 rows= 14 tiles=114 compute=769400 repeat=4432990 transfer=1934400 dispatch=29184 cache=0 score=7165974
+tiled  fits arena=  8000 rows= 16 tiles= 57 compute=769400 repeat=2196880 transfer=1113600 dispatch=14592 cache=0 score=4094472
+tiled  fits arena=  8160 rows= 18 tiles= 38 compute=769400 repeat=1451510 transfer=840000 dispatch=9728 cache=0 score=3070638
+tiled  fits arena=  8320 rows= 20 tiles= 29 compute=769400 repeat=1111250 transfer=715200 dispatch=7424 cache=0 score=2603274
+tiled  fits arena=  8640 rows= 22 tiles= 23 compute=769400 repeat=869465 transfer=626400 dispatch=5888 cache=0 score=2271153
+tiled  fits arena=  8960 rows= 24 tiles= 19 compute=769400 repeat=706140 transfer=566400 dispatch=4864 cache=0 score=2046804
+tiled  fits arena=  9280 rows= 26 tiles= 17 compute=769400 repeat=659705 transfer=549600 dispatch=4352 cache=0 score=1983057
+tiled  fits arena=  9600 rows= 28 tiles= 15 compute=769400 repeat=587650 transfer=523200 dispatch=3840 cache=0 score=1884090
+tiled  fits arena=  9920 rows= 30 tiles= 13 compute=769400 repeat=489975 transfer=487200 dispatch=3328 cache=0 score=1749903
+tiled  fits arena= 10240 rows= 32 tiles= 12 compute=769400 repeat=469960 transfer=480000 dispatch=3072 cache=0 score=1722432
+tiled  fits arena= 10560 rows= 34 tiles= 11 compute=769400 repeat=437135 transfer=468000 dispatch=2816 cache=0 score=1677351
+tiled  fits arena= 10880 rows= 36 tiles= 10 compute=769400 repeat=391500 transfer=451200 dispatch=2560 cache=0 score=1614660
+tiled  fits arena= 11200 rows= 38 tiles=  9 compute=769400 repeat=333055 transfer=429600 dispatch=2304 cache=0 score=1534359
+tiled  fits arena= 11840 rows= 42 tiles=  8 compute=769400 repeat=313040 transfer=422400 dispatch=2048 cache=0 score=1506888
+tiled  fits arena= 12480 rows= 46 tiles=  7 compute=769400 repeat=267405 transfer=405600 dispatch=1792 cache=0 score=1444197
+tiled  fits arena= 13120 rows= 50 tiles=  6 compute=769400 repeat=196150 transfer=379200 dispatch=1536 cache=0 score=1346286
+tiled  fits arena= 14400 rows= 58 tiles=  5 compute=769400 repeat=163325 transfer=367200 dispatch=1280 cache=0 score=1301205
+tiled  fits arena= 16320 rows= 70 tiles=  4 compute=769400 repeat=130500 transfer=355200 dispatch=1024 cache=0 score=1256124
+tiled  fits arena= 19200 rows= 88 tiles=  3 compute=769400 repeat=78460 transfer=336000 dispatch=768 cache=0 score=1184628
+tiled  over arena= 25280 rows=126 tiles=  2 compute=769400 repeat=39230 transfer=321600 dispatch=512 cache=0 score=1130742
+prefer_frame tiled rows=76 measured us: p50=111.13 p95=115.85 p99=118.01
+min_cost tiled rows=88 measured us: p50=96.81 p95=100.86 p99=101.47

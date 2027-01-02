@@ -1,0 +1,18 @@
+calibration p50_us base=23.92 plain=40.49 fused=66.28 gaussianBinary=30.678 local
+original score=6109940 arena=2030 new=0 error=0 us p50=98.47 p95=99.86 p99=101.48
+fusion score=3409920 arena=2412 new=0 error=0 us p50=59.31 p95=60.97 p99=61.97
+cse score=1866240 arena=1397 new=0 error=0 us p50=35.83 p95=36.89 p99=37.73
+optimized score=1866240 arena=1397 new=0 error=0 us p50=35.76 p95=36.78 p99=37.26
+planning_us=12.88 p50_reduction=63.69% tested_regret=0.00%
+calibration p50_us base=23.48 plain=40.86 fused=70.06 gaussianBinary=32.158 local
+original score=6337277 arena=2030 new=0 error=0 us p50=100.68 p95=102.39 p99=104.43
+fusion score=3409920 arena=2412 new=0 error=0 us p50=59.31 p95=60.95 p99=62.02
+cse score=1866240 arena=1397 new=0 error=0 us p50=35.70 p95=36.50 p99=37.39
+optimized score=1866240 arena=1397 new=0 error=0 us p50=35.69 p95=36.81 p99=37.64
+planning_us=12.13 p50_reduction=64.56% tested_regret=0.00%
+calibration p50_us base=23.65 plain=41.23 fused=65.65 gaussianBinary=28.676 local
+original score=5802399 arena=2030 new=0 error=0 us p50=100.26 p95=101.52 p99=102.66
+fusion score=3409920 arena=2412 new=0 error=0 us p50=58.55 p95=59.97 p99=61.70
+cse score=1866240 arena=1397 new=0 error=0 us p50=35.37 p95=36.56 p99=37.23
+optimized score=1866240 arena=1397 new=0 error=0 us p50=35.30 p95=36.47 p99=36.66
+planning_us=12.03 p50_reduction=64.80% tested_regret=0.00%

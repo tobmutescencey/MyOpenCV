@@ -1,4 +1,4 @@
-"""Convert the raw second-frame counters to a Markdown report."""
+"""将第二帧的原始计数转换为 Markdown 报告。"""
 import csv
 from pathlib import Path
 

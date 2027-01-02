@@ -6,10 +6,138 @@
 
 | 下游需求 | 执行接口 | 示例 |
 |---|---|---|
-| 保留完整输出图，或包含降采样 | `run` | [检查缓冲区布局](#固定节点计算图) |
+| 已有完整输入，按预算交付结果行 | `planRows`、`runRows` | [自动选择](#按内存预算选择执行方式) |
+| 初始化时比较融合边界和重复计算 | `optimizeFusion` | [全局融合](#全局融合边界选择) |
+| 保留完整输出图 | `run` | [检查缓冲区布局](#固定节点计算图) |
+| 降采样或方框滤波后按行输出 | `runRows` | [全宽横条](#全宽横条分块) |
 | 只消费一条线性链的输出行 | `makeStream` | [生成逐行流水线](#从计算图生成逐行流水线) |
 | 同时读取多个分支或中间节点 | `makeGraphStream` | [四路输出](#多消费者逐行调度) |
 | 两条同尺寸灰度分支按行相减 | `makeGraphStream` | [双输入行同步](#双输入行同步) |
+
+## 按内存预算选择执行方式
+
+`ImageGraphPlan::planRows` 和 `runRows` 适用于已持有完整输入、只需按行消费输出时。两者共用同一选择规则。预算只约束调用方提供的 arena。输入可带行填充，不能与实际使用的 arena 重叠。输入、图对象、执行器、调用栈和回调保留的数据另计。单行采集仍用 `makeStream` 或 `makeGraphStream`。
+
+| GraphRowPolicy | 选择规则 |
+|---|---|
+| MIN_ARENA（默认） | 比较可用方案的 arena 字节数，相等时选整帧 |
+| PREFER_FRAME | 整帧能放下就选整帧，否则尝试流式或分块 |
+| MIN_COST | [在预算内选择估算代价最低的方案](#性能代价模型) |
+| STREAM_ONLY | 仅考虑流式，禁止整帧物化 |
+
+`planRows(capacity, source, policy)` 返回的 `mode` 为 FRAME、LINEAR_STREAM、GRAPH_STREAM、TILED 或 UNSUPPORTED。流式候选优先用现有单链执行器，其余可流式图走图流执行器。整帧和分块路径仅支持 BGR888。降采样等整帧算子与仅限流式策略不兼容。YUYV 和 UYVY 要求偶数宽度。
+
+- `fits` 为真时，按 `resources.alignment` 对齐并提供至少 `resources.arenaBytes` 字节。传给 `runRows` 的容量和策略决定实际选择。需要先查询时，构造图请保留默认构造预算，构造参数中的预算专用于整帧布局。
+- 容量不足时 `fits` 为假，仍报告最小可用方案的需求。没有兼容路径时返回 UNSUPPORTED。桌面端 `runRows` 在写入和回调前分别抛出 `std::bad_alloc` 或 `std::invalid_argument`。
+- 每个输出节点按行号递增交付，跨节点的回调顺序可随计划变化。行指针只在同步回调期间有效。回调抛错立即结束，已交付行不回滚。保留整帧输出请直接使用 `run`。
+
+[示例](../samples/graph_schedule.cpp)用同一张 320×240 BGR 图执行灰度、高斯、阈值、腐蚀和膨胀，显式选用 PREFER_FRAME。桌面 x86-64 Clang Release 实测如下。
+
+| arena 上限 | 选择 | arena 需求 | 输出像素和 |
+|---|---|---:|---:|
+| 128 KiB | FRAME | 79,143 B | 5,043,645 |
+| 8 KiB | LINEAR_STREAM | 2,343 B | 5,043,645 |
+| 1 KiB | 预算不足，跳过执行 | 2,343 B | — |
+
+示例借用的输入有效像素占 230,400 B。不同平台的对象和对齐开销可能不同。这里的选择依据为内存，未预测运行时间。
+
+```sh
+cmake --build build --target sample_graph_schedule test_graph_schedule test_graph_random
+./build/sample_graph_schedule
+ctest --test-dir build -R '^test_graph_(schedule|random)$' --output-on-failure
+```
+
+## 性能代价模型
+
+`GraphRowPolicy::MIN_COST` 先按 arena 容量判断可行性，再选总分最低的可行计划。分数相同优先选 arena 较小的计划，仍相同则保留先出现的计划。全部超预算时返回最小候选，`fits` 为假。默认策略仍为 MIN_ARENA，其他策略不计算代价。
+
+```cpp
+using namespace mycv;
+GraphCostModel model;
+constexpr auto policy = GraphRowPolicy::MIN_COST;
+constexpr auto source = GraySource::BGR888;
+auto plan = graph.planRows(capacity, source, policy, model);
+if (plan.fits) {
+    graph.runRows(input, arena, capacity, visit, context, source, policy, model);
+}
+```
+
+`planRows` 在模型后还可传入 `GraphCandidateVisitor` 和上下文，按顺序查看当前图和固定融合边界下各执行候选的 `fits`、`resources` 和 `cost`，包括超预算候选。引用只在回调期间有效。该回调不会列出 `optimizeFusion` 搜索过的其他图和切分方案。检查时不要修改模型。执行阶段使用相同参数重新决策。[运行示例](../samples/graph_cost.cpp)给出了完整的回调和延迟测量。
+
+[GraphCostModel](../include/mycv/graph/cost_model.hpp) 使用相对权重，`plan.cost.total()` 为下列五项之和。所有权重需为有限非负数。桌面端无效权重抛出 `std::invalid_argument`，总分溢出抛出 `std::overflow_error`。
+
+| 字段 | 核算方式 |
+|---|---|
+| compute | 按有效节点的输出像素数与算子权重累计。区分输入格式、融合阈值、二值形态学和方框滤波的窗口初始化。跳过被裁剪节点 |
+| repeated | 重叠条带和尾块重复处理的像素、重复初始化的方框窗口 |
+| transfer | 输入、输出、物化读写与汇合等待行的逻辑字节数 `transferBytes` 乘以 `transferByte`。不含算子内部所有访存 |
+| dispatch | 段级行调度、双路汇合和条带启动。输出回调里的用户计算另计 |
+| cache | 可选近似。arena 超过 `cacheBytes` 时按逻辑字节数乘以 `spillByte`。默认关闭，不采集硬件缓存未命中次数 |
+
+对可流式图评估整帧及对应的流式方案。对需分块的图，按不同块数各评估一个最短偶数推进量，整帧单独比较。若图高为 H，每侧边界为 R，推进量为 A，则块数为 `ceil((H - 2R - H%2) / A)`。搜索跳过块数相同的连续推进量。权重和搜索范围都可能影响实际最优解。
+
+`GraphCostModel::f407Vga()` 仅用[原始记录](../platforms/stm32f407/vga-endurance-results.txt)中 prefix-long15 的同步帧 DWT 数据标定 YUYV 亮度提取、高斯与阈值、二值腐蚀和膨胀。四项周期数分别除以 640×480，按像素计。稀疏矩形背景有利于快速跳过全零区，其他场景需重新测量。未标定项沿用相对权重。总分不代表 MCU 周期，也不含 DMA 与图外连通域回调。
+
+[桌面对照报告](benchmarks/graph-cost.md)记录了三轮交替测试的 P50、P95、P99。[模型测试](../tests/test_graph_cost.cpp)核对候选、边界、权重与分块计数。
+
+## 全局融合边界选择
+
+普通构造函数保留原有的局部融合。要在初始化时联合选择多个融合边界和执行方式，可调用 `optimizeFusion`。下面用假设的权重模拟融合内核较慢的设备，数值仅用于演示。
+
+```cpp
+using Step = mycv::GraphStep;
+const std::array steps{Step::gray(), Step::gaussian3(0), Step::binary(1, 120)};
+constexpr auto source = mycv::GraySource::BGR888;
+constexpr auto policy = mycv::GraphRowPolicy::MIN_COST;
+constexpr size_t capacity = 64 * 1024;
+mycv::GraphCostModel model;
+model.gaussianBinary = 100;
+auto graph = mycv::ImageGraphPlan<3>::optimizeFusion(
+    {640, 480}, steps, {2}, capacity, source, model);
+auto chosen = graph.planRows(capacity, source, policy, model);
+```
+
+### 复用计划与处理预算变化
+
+`optimizeFusion` 返回重写后的图，保留融合边界和整帧布局。它不保存容量、输入格式、模型或执行模式。`runRows` 默认使用 MIN_ARENA。要复现上面的选择，需显式传入相同参数。
+
+```cpp
+// input 是 640×480 的 BGR888 图像，visit 接收节点 2 的输出行。
+std::vector<uint8_t> arena(capacity);
+graph.runRows(input, arena.data(), arena.size(), visit, context, source, policy, model);
+```
+
+逐帧执行只重新选择执行方式。若预算、输入格式或权重改变，要重新比较融合边界，需从原始步骤再次调用 `optimizeFusion`。预算约束的是所选执行方式，直接调用 `run` 仍需满足整帧布局。搜索范围内无可行方案抛出 `std::bad_alloc`，输入格式不兼容抛出 `std::invalid_argument`。
+
+### 公共子表达式消除
+
+默认比较原图和公共子表达式消除（CSE）后的图，不枚举只共享部分重复节点的组合。可将最后一个参数 `enableCse` 设为 `false` 单独比较融合边界。共享可能延长中间结果的存活时间，因此保留原图参与预算筛选。参见[单核实测与局部标定](benchmarks/graph-fusion.md)。
+
+也可单独调用 `ImageGraphPlan<N>::eliminateCommonSubexpressions(steps, outputs)`，将返回的步骤数组与相同的输出集合传给构造函数。该操作在初始化阶段用 O(N²) 时间和 O(N) 额外空间检查可达节点。当前算子均为纯计算，要求操作类型、规范化后的有序输入、核尺寸、阈值相同。减法保留左右顺序。重写仅改变消费者引用，原始编号不变，编译时裁剪失去消费者的节点，可用 `pruned(i)` 查询。两个显式保留的等价输出仍独立生成，整帧结果不共享可写存储。
+
+### 搜索范围与代价
+
+每张候选图的边界搜索只拆分已有的连续单消费者行段，保留分支、显式输出和不可流式算子的边界。每张图单独计数。若有 k 个可选切点，k ≤ 12 时评估全部 2ᵏ 种切分。k > 12 时只评估不切分和各单切点方案，共 k + 1 种，可能错过更好的多切点组合。每个候选重新规划内存并按 MIN_COST 排序。总分与 arena 需求都相同时，保留先评估的候选。初始化需要在栈上暂存多个计划，arena 预算不覆盖这部分内存。可对比普通构造和优化后的 `planRows` 返回值中的 `cost.total()`，差值是模型估算收益，实测延迟需单独验证。
+
+## 全宽横条分块
+
+对包含 `pyrDownGray` 或 `blur` 的活跃分支，调度器可以把完整 BGR888 输入切成全宽横条，重复使用同一份 arena。每条沿用原图的算子融合和缓冲区生命周期，按条带高度重新布局中间图及保留结果。各算子的临时工作区沿用整帧上界。计划副本和调用栈在 arena 之外。回调只接收有效行，行号采用各输出图的全局坐标。
+
+`tileRows` 是每次读取的输入行数，包含上下边界。`haloRows` 是每侧预留的邻域行数。规划器沿依赖链累计半径，分支汇合取较大值，降采样后的半径换算到原图尺度。例如 5×5 降采样核后接 5×5 方框滤波，需要 2 + 2 × 2 = 6 行。起点按偶数行对齐，尾块贴住图像底部，避免降采样错位和重复交付。
+
+- MIN_ARENA 比较整帧与最小条带。最小条带预留两侧邻域，按两行推进。奇数图高多留一行，使尾块与整图保持相同的采样相位。
+- PREFER_FRAME 在整帧放不下时，从两行开始将推进量逐次加倍，遇到超出预算或达到整图高度时停止，使用最后一个可行候选。该启发式不保证最少重复计算。
+- STREAM_ONLY 禁止分块。可直接流式执行的图仍使用原来的候选集。若图太矮、邻域过大，可能没有小于整帧的条带。
+
+[调度示例](../samples/graph_schedule.cpp)第二张图对 320×240 BGR 输入执行 `pyrDownGray → blur(5×5)`。在同一台桌面主机上使用 PREFER_FRAME 得到以下结果。
+
+| arena 上限 | 方式 | 每块输入行数 | arena 需求 | 输出像素和 |
+|---|---|---:|---:|---:|
+| 128 KiB | FRAME | 240 | 43,520 B | 2,441,333 |
+| 24 KiB | TILED | 76 | 17,280 B | 2,441,333 |
+| 12 KiB | TILED | 44 | 12,160 B | 2,441,333 |
+
+[调度测试](../tests/test_graph_schedule.cpp)逐行比较分步结果，覆盖带填充的 ROI、原尺寸和降采样输出并存、分支相减、奇偶尺寸、容量不足、未对齐、回调异常与 arena 复用。
 
 ## 摄像头逐行输入
 

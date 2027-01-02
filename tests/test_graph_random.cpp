@@ -42,7 +42,7 @@ bool trial(unsigned seed) {
     img[0] = cvtColor(input, COLOR_BGR2GRAY);
     const auto kernel = getStructuringElement(MORPH_RECT, {3, 3});
     for (size_t i = 1; i < N; ++i) {
-        // Bias toward contiguous chains, with arbitrary earlier parents for fan-out and joins.
+        // 优先生成连续链，也允许从任意前序节点分支或汇合。
         spec[i] = {size_t(rng() % 7), rng() % 2 ? i - 1 : rng() % i, rng() % i, uint8_t(rng())};
         auto [op, a, b, t] = spec[i];
         switch (op) {
@@ -89,6 +89,38 @@ bool trial(unsigned seed) {
             if (keep)
                 for (int y = 0; y < size.height; ++y)
                     ref.compare(i, y, out[i].ptr(y), out[i].cols);
+        }
+        ref.rows.fill(0);
+        const auto budget = std::min(frame.size(), bytes);
+        const auto chosen = graph.runRows(input, frame.data(), budget, visit, &ref);
+        CHECK(chosen.fits && chosen.resources.arenaBytes == budget);
+        CHECK(chosen.mode == (frame.size() <= bytes ? GraphRowMode::FRAME
+                                                     : GraphRowMode::GRAPH_STREAM));
+        CHECK(allocation_counter::calls.load() == calls);
+        for (size_t i = 0; i < N; ++i)
+            CHECK(ref.rows[i] == (i == mid || i == N - 1 ? size.height : 0));
+        ref.rows.fill(0);
+        const auto costPlan = graph.runRows(input, frame.data(), frame.size(), visit, &ref,
+                                            GraySource::BGR888, GraphRowPolicy::MIN_COST);
+        CHECK(costPlan.fits && costPlan.cost.total() > 0);
+        CHECK(allocation_counter::calls.load() == calls);
+        for (size_t i = 0; i < N; ++i)
+            CHECK(ref.rows[i] == (i == mid || i == N - 1 ? size.height : 0));
+        if (seed < 512) {
+            GraphCostModel model;
+            model.gaussianBinary = 100;
+            constexpr auto source = GraySource::BGR888;
+            constexpr auto policy = GraphRowPolicy::MIN_COST;
+            const auto optimized = ImageGraphPlan<N>::optimizeFusion(
+                size, steps, {mid, N - 1}, budget, source, model,
+                PlanningStrategy::BestOfHeuristics);
+            ref.rows.fill(0);
+            const auto plan = optimized.runRows(input, frame.data(), budget, visit, &ref, source,
+                                                policy, model);
+            CHECK(plan.cost.total() <= graph.planRows(budget, source, policy, model).cost.total());
+            for (size_t i = 0; i < N; ++i)
+                CHECK(ref.rows[i] == (i == mid || i == N - 1 ? size.height : 0));
+            CHECK(allocation_counter::calls.load() == calls);
         }
         if (!g_failed) return true;
     } catch (const std::exception &e) {

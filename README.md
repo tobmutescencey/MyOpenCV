@@ -8,6 +8,8 @@ MyOpenCV 是面向资源受限平台的 C++17 视觉库。它支持借用外部�
 
 [板级构建与复测](platforms/stm32f407/README.md) · [逐行输入格式](docs/graph.md#摄像头逐行输入) · [内存核算](docs/performance.md#f407-定时器固件的内存核算) · [v0.2 进度](docs/roadmap.md#下一阶段的开发顺序)
 
+[v0.3 预算调度示例](docs/graph.md#按内存预算选择执行方式)展示如何让同一张图根据可用工作区在整帧、逐行和全宽横条分块之间选择。可用 [MIN_COST](docs/graph.md#性能代价模型) 比较预算内的候选方案，查看[实测延迟](docs/benchmarks/graph-cost.md)。用 [optimizeFusion](docs/graph.md#全局融合边界选择) 在初始化时比较原图和共享重复计算后的图，选择融合边界，见[四组对照实测](docs/benchmarks/graph-fusion.md)。
+
 ## 快速开始
 
 需要 CMake 3.16 或更高版本和支持 C++17 的编译器。在 Linux 仓库根目录运行下列命令。示例使用合成数据，无需相机、窗口或视频文件。
