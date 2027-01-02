@@ -3,3 +3,5 @@ build/
 CONTRIBUTING.md
 chat.md
 AGENTS.md
+.vscode/
+backups/
